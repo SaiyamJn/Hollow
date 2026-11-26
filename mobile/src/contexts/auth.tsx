@@ -9,6 +9,7 @@ import {
 } from "../lib/api";
 import { deleteSecureItem, getSecureItem, setSecureItem } from "../lib/secureStorage";
 import { queryClient } from "../lib/queryClient";
+import { clearAllScheduledReminders } from "../lib/notifications";
 import type { User } from "../lib/types";
 
 type Status = "loading" | "signedIn" | "signedOut";
@@ -31,12 +32,13 @@ const USER_KEY = "hollow-user";
 async function purgeAccountCache() {
   try {
     queryClient.clear();
+    await clearAllScheduledReminders();
     await AsyncStorage.multiRemove([
       "hollow-offline-queue",
       "hollow-nav-memory",
-      "hollow-notified-tasks",
-      "hollow-fired-once",
-      "hollow-snoozed-tasks",
+      "hollow-notif-fired-once",
+      "hollow-notif-snooze",
+      "hollow-notif-handled-response",
     ]);
   } catch {
     // ignore

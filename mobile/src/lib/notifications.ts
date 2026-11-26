@@ -9,6 +9,8 @@ import type { Task } from "./types";
 const PREF_KEY = "hollow-notifications-enabled";
 const FIRED_ONCE_KEY = "hollow-notif-fired-once";
 const SNOOZE_KEY = "hollow-notif-snooze";
+const HANDLED_RESPONSE_KEY = "hollow-notif-handled-response";
+const TOKEN_KEY = "hollow-token";
 
 const CHANNEL_ID = "reminders";
 /** No hyphens/colons — Expo category IDs break otherwise. */
@@ -18,22 +20,22 @@ export const ACTION_SNOOZE = "snooze";
 
 const ACCENT = "#0cb879";
 const SNOOZE_MS = 60 * 60 * 1000;
-
-const TOKEN_KEY = "hollow-token";
-const HANDLED_RESPONSE_KEY = "hollow-notif-handled-response";
+const OVERDUE_GRACE_MS = 6 * 60 * 60 * 1000;
+const FOREGROUND_HORIZON_MS = 60 * 60 * 1000;
 
 export const BACKGROUND_NOTIFICATION_TASK = "hollow-background-notification-task";
 
-// Dedup so Complete / Remind later is handled exactly once, whether it arrives
-// through the foreground listener, `getLastNotificationResponseAsync`, or the
-// background task. Shared across all three entry points.
+// Dedup so Complete / Remind later is handled exactly once across foreground listener,
+// getLastNotificationResponseAsync, and the headless background task.
 let lastHandledResponse = "";
 const inflightResponses = new Set<string>();
 
-/**
- * Ensure the API has the stored auth token. The background task runs headless
- * (no React tree / auth context), so the token isn't already set there.
- */
+// Serializes syncTaskReminders so concurrent calls never cancel each other's alarms.
+let syncChain: Promise<void> = Promise.resolve();
+
+// Foreground precision timers for tasks due soon while the app is open.
+const foregroundTimers = new Map<string, { timer: ReturnType<typeof setTimeout>; fireAt: number }>();
+
 async function ensureApiToken() {
   try {
     const token = await getSecureItem(TOKEN_KEY);
@@ -45,13 +47,12 @@ async function ensureApiToken() {
 }
 
 export async function completeTask(taskId: string) {
-  // Always dismiss locally first so user sees instant feedback in the notification shade
   await dismissTaskNotifications(taskId);
   try {
     await ensureApiToken();
     await updateTask(taskId, { done: true });
   } catch {
-    // If offline or network error, updateTask has queued it for sync
+    // If offline or network error, updateTask queues it for sync.
   }
 }
 
@@ -72,7 +73,6 @@ export async function handleNotificationResponse(
     action.toLowerCase().includes("remind") ||
     action.endsWith(".snooze");
 
-  // 1. Immediately clear the tapped notification from shade first so user sees instant feedback
   if (presentedId) {
     try {
       await Notifications.dismissNotificationAsync(presentedId);
@@ -95,17 +95,15 @@ export async function handleNotificationResponse(
       response.notification?.request?.content as any,
       presentedId
     );
-
-    const effectiveTaskId = prompt?.taskId ?? (presentedId ? presentedId.replace(/^hollowtask_/, "") : null);
+    const effectiveTaskId =
+      prompt?.taskId ?? (presentedId ? presentedId.replace(/^hollowtask_/, "") : null);
 
     if (effectiveTaskId) {
       await dismissTaskNotifications(effectiveTaskId, presentedId);
     }
 
     if (isComplete) {
-      if (effectiveTaskId) {
-        await completeTask(effectiveTaskId);
-      }
+      if (effectiveTaskId) await completeTask(effectiveTaskId);
       lastHandledResponse = key;
       await AsyncStorage.setItem(HANDLED_RESPONSE_KEY, key);
       emitTaskChange();
@@ -128,7 +126,6 @@ export async function handleNotificationResponse(
       return;
     }
 
-    // Tapping the card itself (default action) opens the in-app reminder prompt modal
     if (prompt) {
       emitReminderPrompt(prompt);
     }
@@ -138,9 +135,6 @@ export async function handleNotificationResponse(
   }
 }
 
-// Runs when the user taps a notification action while the app is backgrounded
-// or terminated (Android) — this is what makes Complete / Remind later work
-// from the shade without opening the app.
 TaskManager.defineTask<Notifications.NotificationTaskPayload>(
   BACKGROUND_NOTIFICATION_TASK,
   async ({ data, error }) => {
@@ -148,7 +142,11 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(
     let response: Notifications.NotificationResponse | null = null;
     if ("actionIdentifier" in data) {
       response = data as unknown as Notifications.NotificationResponse;
-    } else if ("notification" in data && data.notification && "actionIdentifier" in (data.notification as any)) {
+    } else if (
+      "notification" in data &&
+      data.notification &&
+      "actionIdentifier" in (data.notification as any)
+    ) {
       response = data.notification as unknown as Notifications.NotificationResponse;
     }
     if (response) {
@@ -156,7 +154,6 @@ TaskManager.defineTask<Notifications.NotificationTaskPayload>(
     }
   }
 );
-// Register immediately at module load time so headless tasks work reliably
 void Notifications.registerTaskAsync(BACKGROUND_NOTIFICATION_TASK).catch(() => undefined);
 
 export type ReminderPrompt = {
@@ -172,9 +169,14 @@ type TaskChangeListener = () => void;
 let promptListener: PromptListener | null = null;
 let clearListener: ClearListener | null = null;
 const taskChangeListeners = new Set<TaskChangeListener>();
+const pendingPrompts = new Map<string, ReminderPrompt>();
 
 export function subscribeReminderPrompt(listener: PromptListener) {
   promptListener = listener;
+  for (const next of pendingPrompts.values()) {
+    listener(next);
+  }
+  pendingPrompts.clear();
   return () => {
     if (promptListener === listener) promptListener = null;
   };
@@ -205,7 +207,11 @@ export function emitTaskChange() {
 }
 
 export function emitReminderPrompt(prompt: ReminderPrompt) {
-  promptListener?.(prompt);
+  if (promptListener) {
+    promptListener(prompt);
+  } else {
+    pendingPrompts.set(prompt.taskId, prompt);
+  }
 }
 
 export function notificationIdForTask(taskId: string) {
@@ -213,18 +219,20 @@ export function notificationIdForTask(taskId: string) {
 }
 
 let boundNotificationResponse = false;
-
 let latestTasksCache: Task[] | null = null;
 
-export async function checkIfTaskDone(taskId: string): Promise<boolean> {
+async function isTaskDoneFast(taskId: string): Promise<boolean> {
+  if (latestTasksCache) {
+    const found = latestTasksCache.find((t) => t.id === taskId);
+    if (found) return Boolean(found.done || found.deletedAt);
+  }
   try {
-    if (latestTasksCache) {
-      const found = latestTasksCache.find((t) => t.id === taskId);
-      if (found && (found.done || found.deletedAt)) return true;
-    }
     await ensureApiToken();
     const { fetchTask } = await import("./api");
-    const task = await fetchTask(taskId);
+    const task = await Promise.race([
+      fetchTask(taskId),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), 2500)),
+    ]);
     return Boolean(task.done || task.deletedAt);
   } catch (err: any) {
     if (err?.response?.status === 404) return true;
@@ -235,9 +243,10 @@ export async function checkIfTaskDone(taskId: string): Promise<boolean> {
 async function handleIncomingNotification(notification: Notifications.Notification) {
   try {
     const rawId = notification.request.identifier;
-    const taskId = (notification.request.content.data as any)?.taskId || rawId.replace(/^hollowtask_/, "");
+    const taskId =
+      (notification.request.content.data as any)?.taskId || rawId.replace(/^hollowtask_/, "");
     if (taskId) {
-      const isDone = await checkIfTaskDone(taskId);
+      const isDone = await isTaskDoneFast(taskId);
       if (isDone) {
         await dismissTaskNotifications(taskId, rawId);
         return {
@@ -248,9 +257,18 @@ async function handleIncomingNotification(notification: Notifications.Notificati
           shouldSetBadge: false,
         };
       }
+      // Record that this notification fired so a concurrent foreground sweep won't duplicate it.
+      const fireKey = (notification.request.content.data as any)?.fireKey as string | undefined;
+      if (fireKey) {
+        const fired = await getFiredOnce();
+        if (!fired.has(fireKey)) {
+          fired.add(fireKey);
+          await setFiredOnce(fired);
+        }
+      }
     }
   } catch {
-    // continue to default
+    // fall through to show
   }
   return {
     shouldShowAlert: true,
@@ -262,16 +280,11 @@ async function handleIncomingNotification(notification: Notifications.Notificati
   };
 }
 
-// Set default notification behavior at module load time so incoming notifications
-// are presented immediately even if the app was backgrounded or cold-started.
 Notifications.setNotificationHandler({
   handleNotification: handleIncomingNotification,
 });
 
-export async function initNotifications() {
-  Notifications.setNotificationHandler({
-    handleNotification: handleIncomingNotification,
-  });
+async function ensureChannelAndCategory() {
   await registerTaskCategory();
   if (Platform.OS === "android") {
     await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
@@ -285,6 +298,13 @@ export async function initNotifications() {
       lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
     });
   }
+}
+
+export async function initNotifications() {
+  Notifications.setNotificationHandler({
+    handleNotification: handleIncomingNotification,
+  });
+  await ensureChannelAndCategory();
   if (!boundNotificationResponse) {
     boundNotificationResponse = true;
     Notifications.addNotificationResponseReceivedListener((response) => {
@@ -322,7 +342,6 @@ export async function getNotificationsEnabled(): Promise<boolean> {
       return true;
     }
   }
-  // If not explicitly set yet, check if system notification permission is granted
   try {
     const { status } = await Notifications.getPermissionsAsync();
     if (status === "granted") {
@@ -353,9 +372,7 @@ export async function ensureNotificationPermissions(): Promise<boolean> {
       });
       const granted = req.status === "granted";
       await AsyncStorage.setItem(PREF_KEY, granted ? "true" : "false");
-      if (granted) {
-        await registerTaskCategory();
-      }
+      if (granted) await ensureChannelAndCategory();
       return granted;
     }
   } catch {
@@ -368,6 +385,7 @@ export async function ensureNotificationPermissions(): Promise<boolean> {
 export async function setNotificationsEnabled(enabled: boolean): Promise<boolean> {
   if (!enabled) {
     await AsyncStorage.setItem(PREF_KEY, "false");
+    clearAllForegroundTimers();
     await Notifications.cancelAllScheduledNotificationsAsync();
     await Notifications.dismissAllNotificationsAsync();
     return false;
@@ -384,11 +402,22 @@ export async function setNotificationsEnabled(enabled: boolean): Promise<boolean
   const granted = status === "granted";
   await AsyncStorage.setItem(PREF_KEY, granted ? "true" : "false");
   if (!granted) {
+    clearAllForegroundTimers();
     await Notifications.cancelAllScheduledNotificationsAsync();
   } else {
-    await registerTaskCategory();
+    await ensureChannelAndCategory();
   }
   return granted;
+}
+
+export async function clearAllScheduledReminders() {
+  clearAllForegroundTimers();
+  try {
+    await Notifications.cancelAllScheduledNotificationsAsync();
+    await Notifications.dismissAllNotificationsAsync();
+  } catch {
+    // ignore
+  }
 }
 
 async function getFiredOnce(): Promise<Set<string>> {
@@ -401,7 +430,7 @@ async function getFiredOnce(): Promise<Set<string>> {
 }
 
 async function setFiredOnce(ids: Set<string>) {
-  await AsyncStorage.setItem(FIRED_ONCE_KEY, JSON.stringify([...ids]));
+  await AsyncStorage.setItem(FIRED_ONCE_KEY, JSON.stringify([...ids].slice(-400)));
 }
 
 async function getSnoozes(): Promise<Record<string, number>> {
@@ -426,33 +455,103 @@ function reminderDate(due: Date): Date {
   return d;
 }
 
-function contentFor(kind: ReminderPrompt["kind"], title: string, taskId: string): Notifications.NotificationContentInput {
+function contentFor(
+  kind: ReminderPrompt["kind"],
+  title: string,
+  taskId: string,
+  fireKey: string
+): Notifications.NotificationContentInput {
   const heading = kind === "overdue" ? "Task overdue" : kind === "due" ? "Task due" : "Task reminder";
   return {
     title: heading,
     subtitle: "Hollow",
     body: title,
-    data: { taskId, kind, title },
+    data: { taskId, kind, title, fireKey },
     sound: "default",
     categoryIdentifier: TASK_CATEGORY,
     color: ACCENT,
     autoDismiss: true,
     vibrate: [0, 250, 250, 250],
-    priority: "max",
+    priority: Notifications.AndroidNotificationPriority.MAX,
     ...(Platform.OS === "android" ? { channelId: CHANNEL_ID } : {}),
     ...(Platform.OS === "ios" ? { interruptionLevel: "timeSensitive" as const } : {}),
   };
 }
 
-async function scheduleAt(date: Date, kind: ReminderPrompt["kind"], title: string, taskId: string) {
+function clearForegroundTimer(taskId: string) {
+  const cur = foregroundTimers.get(taskId);
+  if (cur) {
+    clearTimeout(cur.timer);
+    foregroundTimers.delete(taskId);
+  }
+}
+
+function clearAllForegroundTimers() {
+  for (const entry of foregroundTimers.values()) {
+    clearTimeout(entry.timer);
+  }
+  foregroundTimers.clear();
+}
+
+function scheduleForegroundFallback(
+  fireAtMs: number,
+  kind: ReminderPrompt["kind"],
+  title: string,
+  taskId: string,
+  fireKey: string
+) {
+  if (AppState.currentState !== "active") return;
+  const delay = fireAtMs - Date.now();
+  if (delay < 0 || delay > FOREGROUND_HORIZON_MS) return;
+  const existing = foregroundTimers.get(taskId);
+  if (existing && Math.abs(existing.fireAt - fireAtMs) < 1000) return;
+  if (existing) clearTimeout(existing.timer);
+
+  const timer = setTimeout(async () => {
+    foregroundTimers.delete(taskId);
+    if (AppState.currentState !== "active") return;
+    const isDone = await isTaskDoneFast(taskId);
+    if (isDone) return;
+    const fired = await getFiredOnce();
+    if (fired.has(fireKey)) return;
+    fired.add(fireKey);
+    await setFiredOnce(fired);
+    emitReminderPrompt({ taskId, title, kind });
+  }, Math.max(250, delay));
+  foregroundTimers.set(taskId, { timer, fireAt: fireAtMs });
+}
+
+async function scheduleAt(
+  date: Date,
+  kind: ReminderPrompt["kind"],
+  title: string,
+  taskId: string,
+  fireKey: string
+) {
   try {
-    if (date.getTime() <= Date.now()) {
-      await scheduleIn(2, kind, title, taskId);
+    const ms = date.getTime() - Date.now();
+    // Expo's DateTrigger drops dates <= now on native side, so anything due within
+    // the next 3s (or slightly past) uses immediate/short-interval delivery.
+    if (ms <= 3000) {
+      await Notifications.scheduleNotificationAsync({
+        identifier: notificationIdForTask(taskId),
+        content: contentFor(kind, title, taskId, fireKey),
+        trigger:
+          ms <= 500
+            ? null
+            : {
+                type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
+                seconds: Math.max(2, Math.ceil(ms / 1000)),
+                repeats: false,
+                ...(Platform.OS === "android" ? { channelId: CHANNEL_ID } : {}),
+              },
+      });
       return;
     }
+
     await Notifications.scheduleNotificationAsync({
       identifier: notificationIdForTask(taskId),
-      content: contentFor(kind, title, taskId),
+      content: contentFor(kind, title, taskId, fireKey),
       trigger: {
         type: Notifications.SchedulableTriggerInputTypes.DATE,
         date,
@@ -464,25 +563,10 @@ async function scheduleAt(date: Date, kind: ReminderPrompt["kind"], title: strin
   }
 }
 
-async function scheduleIn(seconds: number, kind: ReminderPrompt["kind"], title: string, taskId: string) {
-  try {
-    await Notifications.scheduleNotificationAsync({
-      identifier: notificationIdForTask(taskId),
-      content: contentFor(kind, title, taskId),
-      trigger: {
-        type: Notifications.SchedulableTriggerInputTypes.TIME_INTERVAL,
-        seconds: Math.max(2, Math.round(seconds)),
-        repeats: false,
-        ...(Platform.OS === "android" ? { channelId: CHANNEL_ID } : {}),
-      },
-    });
-  } catch (err) {
-    console.warn("Failed to schedule notification in interval", err);
-  }
-}
-
 export async function dismissTaskNotifications(taskId: string, extraIdentifier?: string) {
   if (!taskId) return;
+  clearForegroundTimer(taskId);
+  pendingPrompts.delete(taskId);
   const id = notificationIdForTask(taskId);
   try {
     await Notifications.cancelScheduledNotificationAsync(id);
@@ -504,99 +588,214 @@ export async function dismissTaskNotifications(taskId: string, extraIdentifier?:
   clearListener?.(taskId);
 }
 
-export async function snoozeTaskReminder(taskId: string, title: string, kind: ReminderPrompt["kind"] = "reminder") {
+export async function snoozeTaskReminder(
+  taskId: string,
+  title: string,
+  kind: ReminderPrompt["kind"] = "reminder"
+) {
   const until = Date.now() + SNOOZE_MS;
   const snoozes = await getSnoozes();
   snoozes[taskId] = until;
   await setSnoozes(snoozes);
-  const fired = await getFiredOnce();
-  if (fired.delete(taskId)) await setFiredOnce(fired);
+  const fireKey = `${taskId}:snooze:${until}`;
   await dismissTaskNotifications(taskId);
-  await scheduleAt(new Date(until), kind, title, taskId);
+  await ensureChannelAndCategory();
+  await scheduleAt(new Date(until), kind, title, taskId, fireKey);
+  scheduleForegroundFallback(until, kind, title, taskId, fireKey);
+}
+
+function triggerTimestamp(req: Notifications.NotificationRequest): number | null {
+  const trig = req.trigger as any;
+  if (!trig || typeof trig !== "object") return null;
+  if (typeof trig.value === "number") return trig.value;
+  if (typeof trig.timestamp === "number") return trig.timestamp;
+  if (trig.date instanceof Date) return trig.date.getTime();
+  if (typeof trig.date === "number") return trig.date;
+  return null;
 }
 
 /**
- * Rebuild local reminders from the task list.
- * - Future due → notify at that moment (9am if date-only / midnight).
- * - Snoozed → notify at the snooze time.
- * - Undated tasks, subtasks, and completed tasks → never auto-notify.
+ * Rebuild local reminders from the task list (serialized + diffed so existing alarms
+ * aren't cancelled on every refetch, and newly-due tasks within 6h are caught up).
  */
-export async function syncTaskReminders(tasks: Task[] | undefined) {
-  try {
-    latestTasksCache = tasks ?? null;
-    let enabled = await getNotificationsEnabled();
-    if (!enabled) {
-      const pref = await AsyncStorage.getItem(PREF_KEY);
-      if (pref !== "false") {
-        enabled = await ensureNotificationPermissions();
-      }
+export function syncTaskReminders(tasks: Task[] | undefined): Promise<void> {
+  latestTasksCache = tasks ?? latestTasksCache;
+  syncChain = syncChain
+    .then(() => runSyncTaskReminders(tasks ?? latestTasksCache ?? undefined))
+    .catch((err) => {
+      console.warn("Failed to sync task reminders", err);
+    });
+  return syncChain;
+}
+
+async function runSyncTaskReminders(tasks: Task[] | undefined) {
+  if (!tasks) return;
+
+  let enabled = await getNotificationsEnabled();
+  if (!enabled) {
+    const pref = await AsyncStorage.getItem(PREF_KEY);
+    if (pref !== "false") {
+      enabled = await ensureNotificationPermissions();
     }
-    if (!enabled) return;
-    if (!tasks) return;
-
-    if (Platform.OS === "android") {
-      await Notifications.setNotificationChannelAsync(CHANNEL_ID, {
-        name: "Task reminders",
-        importance: Notifications.AndroidImportance.MAX,
-        vibrationPattern: [0, 250, 250, 250],
-        sound: "default",
-        enableVibrate: true,
-        showBadge: true,
-        lightColor: ACCENT,
-        lockscreenVisibility: Notifications.AndroidNotificationVisibility.PUBLIC,
-      });
-    }
-    await registerTaskCategory();
-
-    await Notifications.cancelAllScheduledNotificationsAsync();
-
-    const now = Date.now();
-    const snoozes = await getSnoozes();
-    // Parents only — nested subtasks inherit the parent's reminder surface
-    const open = tasks.filter((t) => !t.parentTaskId && !t.done);
-    const openIds = new Set(open.map((t) => t.id));
-
-    // Clean up snoozes for tasks that no longer exist or are completed
-    for (const id of Object.keys(snoozes)) {
-      if (!openIds.has(id)) delete snoozes[id];
-    }
-
-    for (const task of open) {
-      const snoozeUntil = snoozes[task.id];
-      if (snoozeUntil && snoozeUntil > now) {
-        await scheduleAt(new Date(snoozeUntil), "reminder", task.title, task.id);
-        continue;
-      }
-      if (snoozeUntil) delete snoozes[task.id];
-
-      // No due date → no automatic reminder.
-      if (!task.dueAt) continue;
-
-      const due = reminderDate(new Date(task.dueAt));
-      if (due.getTime() > now) {
-        await scheduleAt(due, "due", task.title, task.id);
-      }
-    }
-
-    await setSnoozes(snoozes);
-  } catch (err) {
-    console.warn("Failed to sync task reminders", err);
   }
+  if (!enabled) return;
+
+  await ensureChannelAndCategory();
+
+  const now = Date.now();
+  const snoozes = await getSnoozes();
+  const fired = await getFiredOnce();
+  let firedChanged = false;
+
+  const open = tasks.filter((t) => !t.parentTaskId && !t.done && !t.deletedAt);
+  const openIds = new Set(open.map((t) => t.id));
+
+  for (const id of Object.keys(snoozes)) {
+    if (!openIds.has(id)) delete snoozes[id];
+  }
+
+  // Compute desired future / catch-up reminders.
+  const desired = new Map<
+    string,
+    {
+      taskId: string;
+      fireAt: number;
+      kind: ReminderPrompt["kind"];
+      title: string;
+      fireKey: string;
+      immediate: boolean;
+    }
+  >();
+
+  for (const task of open) {
+    const snoozeUntil = snoozes[task.id];
+    if (snoozeUntil && snoozeUntil > now) {
+      const notifId = notificationIdForTask(task.id);
+      const fireKey = `${task.id}:snooze:${snoozeUntil}`;
+      desired.set(notifId, {
+        taskId: task.id,
+        fireAt: snoozeUntil,
+        kind: "reminder",
+        title: task.title,
+        fireKey,
+        immediate: false,
+      });
+      continue;
+    }
+    const hadExpiredSnooze = Boolean(snoozeUntil);
+    if (snoozeUntil) delete snoozes[task.id];
+
+    if (!task.dueAt) continue;
+    const due = reminderDate(new Date(task.dueAt));
+    const dueMs = due.getTime();
+    if (Number.isNaN(dueMs)) continue;
+
+    const notifId = notificationIdForTask(task.id);
+    const fireKey = `${task.id}:${dueMs}`;
+
+    if (dueMs > now) {
+      desired.set(notifId, {
+        taskId: task.id,
+        fireAt: dueMs,
+        kind: "due",
+        title: task.title,
+        fireKey,
+        immediate: false,
+      });
+      continue;
+    }
+
+    // Due recently (within 6h grace window) or snooze just elapsed while app was closed.
+    if (now - dueMs <= OVERDUE_GRACE_MS || hadExpiredSnooze) {
+      if (!fired.has(fireKey) || hadExpiredSnooze) {
+        const kind: ReminderPrompt["kind"] = now - dueMs > 60_000 ? "overdue" : "due";
+        desired.set(notifId, {
+          taskId: task.id,
+          fireAt: now,
+          kind,
+          title: task.title,
+          fireKey,
+          immediate: true,
+        });
+      }
+    }
+  }
+
+  // Diff against already-scheduled OS notifications so valid alarms stay intact.
+  const existing = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+  const existingById = new Map<string, Notifications.NotificationRequest>();
+  for (const req of existing) {
+    existingById.set(req.identifier, req);
+    if (!desired.has(req.identifier)) {
+      await Notifications.cancelScheduledNotificationAsync(req.identifier).catch(() => undefined);
+    }
+  }
+
+  // Clear stale foreground timers for tasks no longer scheduled.
+  for (const taskId of [...foregroundTimers.keys()]) {
+    const entry = desired.get(notificationIdForTask(taskId));
+    if (!entry) clearForegroundTimer(taskId);
+  }
+
+  for (const [notifId, target] of desired.entries()) {
+    if (target.immediate) {
+      fired.add(target.fireKey);
+      firedChanged = true;
+      if (AppState.currentState === "active") {
+        emitReminderPrompt({ taskId: target.taskId, title: target.title, kind: target.kind });
+      }
+      await scheduleAt(new Date(now + 1000), target.kind, target.title, target.taskId, target.fireKey);
+      continue;
+    }
+
+    const prev = existingById.get(notifId);
+    const prevData = (prev?.content?.data ?? {}) as Record<string, unknown>;
+    const prevTs = prev ? triggerTimestamp(prev) : null;
+    const sameTarget =
+      prev &&
+      prevData.fireKey === target.fireKey &&
+      prev.content?.body === target.title &&
+      prevTs !== null &&
+      Math.abs(prevTs - target.fireAt) < 2000;
+
+    if (!sameTarget) {
+      await scheduleAt(
+        new Date(target.fireAt),
+        target.kind,
+        target.title,
+        target.taskId,
+        target.fireKey
+      );
+    }
+
+    scheduleForegroundFallback(
+      target.fireAt,
+      target.kind,
+      target.title,
+      target.taskId,
+      target.fireKey
+    );
+  }
+
+  await setSnoozes(snoozes);
+  if (firedChanged) await setFiredOnce(fired);
 }
 
 export function promptFromNotification(
-  content: {
-    title?: string | null;
-    body?: string | null;
-    data?: Record<string, unknown> | string;
-    dataString?: string;
-  } | undefined | null,
+  content:
+    | {
+        title?: string | null;
+        body?: string | null;
+        data?: Record<string, unknown> | string;
+        dataString?: string;
+      }
+    | undefined
+    | null,
   identifier?: string
 ): ReminderPrompt | null {
   if (!content && !identifier) return null;
 
   let data: Record<string, unknown> = {};
-
   if (content?.data && typeof content.data === "object") {
     data = content.data as Record<string, unknown>;
   } else if (typeof content?.data === "string") {
@@ -607,7 +806,6 @@ export function promptFromNotification(
     }
   }
 
-  // Android background/headless tasks deliver stringified JSON in dataString
   if (!data.taskId && content?.dataString && typeof content.dataString === "string") {
     try {
       const parsed = JSON.parse(content.dataString);
@@ -620,21 +818,17 @@ export function promptFromNotification(
   }
 
   let taskId = typeof data.taskId === "string" ? data.taskId : null;
-
-  // Fallback: extract taskId from identifier (hollowtask_<taskId>)
   if (!taskId && identifier) {
     const match = identifier.match(/^hollowtask_(.+)$/);
     if (match) taskId = match[1];
   }
-
   if (!taskId) return null;
 
   const kind: ReminderPrompt["kind"] =
-    data.kind === "due" || data.kind === "overdue" || data.kind === "reminder" ? data.kind : "reminder";
+    data.kind === "due" || data.kind === "overdue" || data.kind === "reminder"
+      ? data.kind
+      : "reminder";
   const title =
-    (typeof data.title === "string" && data.title) ||
-    content?.body ||
-    content?.title ||
-    "Task";
+    (typeof data.title === "string" && data.title) || content?.body || content?.title || "Task";
   return { taskId, title, kind };
 }

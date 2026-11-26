@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Animated,
@@ -13,12 +13,13 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
-import { createTask, fetchTasks, updateTask, fetchTaskClasses, updateTaskClassesOrder, renameTaskClass, deleteTaskClass } from "../lib/api";
+import { createTask, deleteTask, fetchTasks, updateTask, fetchTaskClasses, updateTaskClassesOrder, renameTaskClass, deleteTaskClass } from "../lib/api";
 import { dismissTaskNotifications } from "../lib/notifications";
 import type { Task } from "../lib/types";
 import { useTheme } from "../contexts/theme";
 import { TaskFormModal, formatRepeatLabel, repeatPayload, type TaskDraft } from "../components/TaskFormModal";
 import { ManageClassesModal } from "../components/ManageClassesModal";
+import { ConfirmModal } from "../components/ConfirmModal";
 import { KeyboardSafe } from "../components/KeyboardSafe";
 import { useLayout } from "../lib/layout";
 import {
@@ -38,7 +39,7 @@ import { datedTasks, expandForRange, groupByDay, tasksOnDay, type CalendarTask }
 import { CollapsibleMonth, ensureSelectedInMonth } from "./CollapsibleMonth";
 import EmptyState from "../components/EmptyState";
 import { animatePanel } from "../lib/motion";
-import { FOCUS_META, normalizeFocus, sortByFocusPriority, withAlpha } from "../lib/taskFocus";
+import { FOCUS_META, normalizeFocus, withAlpha } from "../lib/taskFocus";
 import { useFocusColors } from "../contexts/focusColors";
 
 type EditDraft = TaskDraft & { id: string };
@@ -74,6 +75,7 @@ export default function CalendarScreen() {
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState<TaskDraft | null>(null);
   const [editing, setEditing] = useState<EditDraft | null>(null);
+  const [confirmDeleteEdit, setConfirmDeleteEdit] = useState(false);
   const [manageClassesOpen, setManageClassesOpen] = useState(false);
 
   const scrollY = useRef(0);
@@ -121,16 +123,15 @@ export default function CalendarScreen() {
     [dated, rangeStart, rangeEnd]
   );
   const byDay = useMemo(() => groupByDay(expandedTasks), [expandedTasks]);
-  const dayTasks = useMemo(
-    () => sortByFocusPriority(tasksOnDay(byDay, selected)),
-    [byDay, selected]
-  );
+  const dayTasks = useMemo(() => tasksOnDay(byDay, selected), [byDay, selected]);
 
-  function setCalendarExpanded(next: boolean) {
-    if (next === expanded) return;
-    animatePanel();
-    setExpanded(next);
-  }
+  const setCalendarExpanded = useCallback((next: boolean) => {
+    setExpanded((cur) => {
+      if (cur === next) return cur;
+      animatePanel();
+      return next;
+    });
+  }, []);
 
   const create = useMutation({
     mutationFn: createTask,
@@ -160,10 +161,74 @@ export default function CalendarScreen() {
         repeatCount?: number | null;
       };
     }) => updateTask(id, patch),
-    onSuccess: () => {
+    onMutate: async ({ id, patch }) => {
+      if (patch.done) void dismissTaskNotifications(id);
+      await queryClient.cancelQueries({ queryKey: ["tasks"] });
+      const prev = queryClient.getQueryData<Task[]>(["tasks"]);
+      queryClient.setQueryData<Task[]>(["tasks"], (old) =>
+        (old ?? []).map((t) => {
+          if (t.id === id) {
+            return {
+              ...t,
+              ...(patch.done !== undefined ? { done: patch.done } : {}),
+              ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt } : {}),
+              ...(patch.focus !== undefined ? { focus: patch.focus } : {}),
+              ...(patch.title !== undefined ? { title: patch.title } : {}),
+            };
+          }
+          if (t.subtasks?.some((s) => s.id === id)) {
+            return {
+              ...t,
+              subtasks: t.subtasks.map((s) =>
+                s.id === id
+                  ? {
+                      ...s,
+                      ...(patch.done !== undefined ? { done: patch.done } : {}),
+                      ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt } : {}),
+                      ...(patch.focus !== undefined ? { focus: patch.focus } : {}),
+                      ...(patch.title !== undefined ? { title: patch.title } : {}),
+                    }
+                  : s
+              ),
+            };
+          }
+          return t;
+        })
+      );
+      return { prev };
+    },
+    onError: (_e, _v, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(["tasks"], ctx.prev);
+    },
+    onSettled: () => {
       invalidate();
+    },
+    onSuccess: () => {
       setEditing(null);
     },
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => {
+      void dismissTaskNotifications(id);
+      return deleteTask(id);
+    },
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: ["tasks"] });
+      const prev = queryClient.getQueryData<Task[]>(["tasks"]);
+      queryClient.setQueryData<Task[]>(["tasks"], (old) =>
+        (old ?? [])
+          .filter((t) => t.id !== id)
+          .map((t) => ({
+            ...t,
+            subtasks: t.subtasks?.filter((s) => s.id !== id),
+          }))
+      );
+      return { prev };
+    },
+    onError: (_e, _id, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(["tasks"], ctx.prev);
+    },
+    onSettled: invalidate,
   });
 
   function pulseMonth() {
@@ -219,7 +284,11 @@ export default function CalendarScreen() {
   }
 
   function toggleTask(t: CalendarTask) {
-    if (t.virtual) return;
+    if (t.virtual) {
+      openEdit(t);
+      return;
+    }
+    void Haptics.selectionAsync();
     if (!t.done) void dismissTaskNotifications(t.id);
     update.mutate({ id: t.id, patch: { done: !t.done } });
   }
@@ -531,7 +600,7 @@ export default function CalendarScreen() {
               style={{ flex: 1 }}
               contentContainerStyle={{ paddingHorizontal: screenPad, paddingBottom: listBottomClearance(false) + 24 }}
               renderItem={({ item: day }) => {
-                const list = sortByFocusPriority(tasksOnDay(byDay, day));
+                const list = tasksOnDay(byDay, day);
                 const isSel = sameDay(day, selected);
                 const isToday = sameDay(day, today);
                 const isPast = day < today;
@@ -581,27 +650,50 @@ export default function CalendarScreen() {
                         const focus = normalizeFocus(t.focus);
                         const tint = colorFor(focus) || colors.accent;
                         return (
-                          <Pressable key={t.id} onPress={() => openEdit(t)} style={styles.weekChip}>
-                            <View
-                              style={[
-                                styles.chipDot,
-                                { backgroundColor: t.done ? colors.border : tint },
-                              ]}
-                            />
-                            <Text
-                              numberOfLines={1}
-                              style={{
-                                color: colors.textPrimary,
-                                fontSize: 13,
-                                flex: 1,
-                                paddingRight: 4,
-                                textDecorationLine: t.done ? "line-through" : "none",
-                                opacity: t.done ? 0.5 : 1,
+                          <View key={t.id} style={styles.weekChip}>
+                            <Pressable
+                              onPress={(e) => {
+                                e.stopPropagation?.();
+                                toggleTask(t);
                               }}
+                              hitSlop={10}
+                              style={[
+                                styles.weekCheck,
+                                t.virtual
+                                  ? { borderColor: tint, backgroundColor: "transparent", opacity: 0.7 }
+                                  : {
+                                      borderColor: t.done ? colors.accent : tint,
+                                      backgroundColor: t.done ? colors.accent : "transparent",
+                                    },
+                              ]}
                             >
-                              {t.title}
-                            </Text>
-                          </Pressable>
+                              {t.virtual ? (
+                                <Feather name="repeat" size={10} color={tint} />
+                              ) : t.done ? (
+                                <Feather name="check" size={10} color={colors.surface0} />
+                              ) : null}
+                            </Pressable>
+                            <Pressable
+                              onPress={(e) => {
+                                e.stopPropagation?.();
+                                openEdit(t);
+                              }}
+                              style={{ flex: 1, minWidth: 0 }}
+                            >
+                              <Text
+                                numberOfLines={1}
+                                style={{
+                                  color: colors.textPrimary,
+                                  fontSize: 13,
+                                  paddingRight: 4,
+                                  textDecorationLine: t.done ? "line-through" : "none",
+                                  opacity: t.done ? 0.5 : 1,
+                                }}
+                              >
+                                {t.title}
+                              </Text>
+                            </Pressable>
+                          </View>
                         );
                       })
                     )}
@@ -670,7 +762,7 @@ export default function CalendarScreen() {
               renderItem={({ item: key }) => {
                 const [y, m, d] = key.split("-").map(Number);
                 const day = new Date(y, m - 1, d);
-                const list = sortByFocusPriority(byDay.get(key) ?? []);
+                const list = byDay.get(key) ?? [];
                 const isToday = sameDay(day, today);
                 return (
                   <View style={{ marginBottom: 16 }}>
@@ -750,11 +842,11 @@ export default function CalendarScreen() {
           onChange={setDraft}
           onSubmit={() => {
             if (!draft?.title.trim() || create.isPending) return;
-            const assignedGroup = (draft.group?.trim() || (selectedGroup !== "All" ? selectedGroup : defaultClass) || "").trim();
+            const assignedGroup = (draft.group ?? "").trim();
             create.mutate({
               title: draft.title.trim(),
               description: draft.description.trim() || undefined,
-              group: assignedGroup || undefined,
+              group: assignedGroup,
               dueAt: draft.due ? draft.due.toISOString() : undefined,
               focus: draft.focus ?? "none",
               ...repeatPayload(draft),
@@ -788,8 +880,22 @@ export default function CalendarScreen() {
               },
             });
           }}
+          onDelete={() => setConfirmDeleteEdit(true)}
         />
       )}
+
+      <ConfirmModal
+        visible={confirmDeleteEdit}
+        title="Move to recycle bin?"
+        message="You can restore it within 7 days."
+        confirmLabel="Move"
+        onClose={() => setConfirmDeleteEdit(false)}
+        onConfirm={() => {
+          if (!editing) return;
+          remove.mutate(editing.id);
+          setEditing(null);
+        }}
+      />
 
       <ManageClassesModal
         visible={manageClassesOpen}
@@ -815,7 +921,7 @@ export default function CalendarScreen() {
   );
 }
 
-function TaskRow({
+const TaskRow = memo(function TaskRow({
   task,
   colors,
   onPress,
@@ -837,7 +943,13 @@ function TaskRow({
   return (
     <Pressable
       onPress={onPress}
-      onLongPress={() => onReschedule?.(1)}
+      onLongPress={() => {
+        if (onReschedule && !task.virtual) {
+          void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+          onReschedule(1);
+        }
+      }}
+      delayLongPress={450}
       style={[
         styles.taskRow,
         {
@@ -850,17 +962,32 @@ function TaskRow({
       ]}
     >
       <Pressable
-        onPress={onToggle}
-        hitSlop={8}
+        onPress={(e) => {
+          e.stopPropagation?.();
+          onToggle();
+        }}
+        hitSlop={12}
+        accessibilityRole={task.virtual ? "button" : "checkbox"}
+        accessibilityLabel={task.virtual ? "Repeating occurrence" : task.done ? "Mark incomplete" : "Mark complete"}
         style={[
           styles.check,
-          {
-            borderColor: task.done ? colors.accent : colors.textSecondary,
-            backgroundColor: task.done ? colors.accent : "transparent",
-          },
+          task.virtual
+            ? {
+                borderColor: tint || colors.textSecondary,
+                backgroundColor: "transparent",
+                opacity: 0.75,
+              }
+            : {
+                borderColor: task.done ? colors.accent : colors.textSecondary,
+                backgroundColor: task.done ? colors.accent : "transparent",
+              },
         ]}
       >
-        {task.done && <Feather name="check" size={12} color={colors.surface0} />}
+        {task.virtual ? (
+          <Feather name="repeat" size={11} color={tint || colors.textSecondary} />
+        ) : task.done ? (
+          <Feather name="check" size={12} color={colors.surface0} />
+        ) : null}
       </Pressable>
       <View style={{ flex: 1, minWidth: 0, paddingRight: 4 }}>
         <Text
@@ -930,7 +1057,7 @@ function TaskRow({
       {task.starred && <Feather name="star" size={14} color={colors.accent} />}
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   header: {
@@ -992,7 +1119,14 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   weekChip: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 5 },
-  chipDot: { width: 6, height: 6, borderRadius: 3 },
+  weekCheck: {
+    width: 17,
+    height: 17,
+    borderRadius: 8.5,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   agendaHead: {
     flexDirection: "row",
     justifyContent: "space-between",

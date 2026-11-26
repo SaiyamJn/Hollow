@@ -205,7 +205,7 @@ export default function RecycleBin() {
               busy={restoreNote.isPending || purgeNote.isPending}
               onRestore={() => restoreNote.mutate(note.id)}
               onPurge={() => setConfirm({ kind: "purge", id: note.id })}
-              onHover={() => setHoverId(note.id)}
+              onHoverChange={(hover) => setHoverId((cur) => (hover ? note.id : cur === note.id ? null : cur))}
             />
           ))}
         </ul>
@@ -218,7 +218,7 @@ export default function RecycleBin() {
               busy={restorePageMut.isPending || purgePage.isPending}
               onRestore={() => restorePageMut.mutate(page.id)}
               onPurge={() => setConfirm({ kind: "purge", id: page.id })}
-              onHover={() => setHoverId(page.id)}
+              onHoverChange={(hover) => setHoverId((cur) => (hover ? page.id : cur === page.id ? null : cur))}
             />
           ))}
         </ul>
@@ -231,7 +231,7 @@ export default function RecycleBin() {
               busy={restoreTaskMut.isPending || purgeTask.isPending}
               onRestore={() => restoreTaskMut.mutate(task.id)}
               onPurge={() => setConfirm({ kind: "purge", id: task.id })}
-              onHover={() => setHoverId(task.id)}
+              onHoverChange={(hover) => setHoverId((cur) => (hover ? task.id : cur === task.id ? null : cur))}
             />
           ))}
         </ul>
@@ -270,13 +270,13 @@ function NoteTrashRow({
   busy,
   onRestore,
   onPurge,
-  onHover,
+  onHoverChange,
 }: {
   note: QuickNote;
   busy: boolean;
   onRestore: () => void;
   onPurge: () => void;
-  onHover: () => void;
+  onHoverChange: (hovered: boolean) => void;
 }) {
   const title = note.title?.trim() || (note.kind === "list" ? "List" : "Note");
   const preview =
@@ -286,7 +286,11 @@ function NoteTrashRow({
   const left = daysLeft(note.deletedAt);
 
   return (
-    <li className="flex items-center gap-3 px-4 py-3" onMouseEnter={onHover}>
+    <li
+      className="flex items-center gap-3 px-4 py-3"
+      onMouseEnter={() => onHoverChange(true)}
+      onMouseLeave={() => onHoverChange(false)}
+    >
       <StickyNote size={15} className="text-secondary shrink-0" />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-primary truncate">{title}</p>
@@ -304,17 +308,21 @@ function PageTrashRow({
   busy,
   onRestore,
   onPurge,
-  onHover,
+  onHoverChange,
 }: {
   page: TrashedPage;
   busy: boolean;
   onRestore: () => void;
   onPurge: () => void;
-  onHover: () => void;
+  onHoverChange: (hovered: boolean) => void;
 }) {
   const left = daysLeft(page.deletedAt);
   return (
-    <li className="flex items-center gap-3 px-4 py-3" onMouseEnter={onHover}>
+    <li
+      className="flex items-center gap-3 px-4 py-3"
+      onMouseEnter={() => onHoverChange(true)}
+      onMouseLeave={() => onHoverChange(false)}
+    >
       <FileText size={15} className="text-secondary shrink-0" />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-primary truncate">{page.title}</p>
@@ -332,19 +340,23 @@ function TaskTrashRow({
   busy,
   onRestore,
   onPurge,
-  onHover,
+  onHoverChange,
 }: {
   task: Task;
   busy: boolean;
   onRestore: () => void;
   onPurge: () => void;
-  onHover: () => void;
+  onHoverChange: (hovered: boolean) => void;
 }) {
   const left = daysLeft(task.deletedAt);
   const subCount = task.subtasks?.length ?? 0;
 
   return (
-    <li className="flex items-center gap-3 px-4 py-3" onMouseEnter={onHover}>
+    <li
+      className="flex items-center gap-3 px-4 py-3"
+      onMouseEnter={() => onHoverChange(true)}
+      onMouseLeave={() => onHoverChange(false)}
+    >
       <CheckSquare size={15} className="text-secondary shrink-0" />
       <div className="min-w-0 flex-1">
         <p className="text-sm font-medium text-primary truncate">{task.title}</p>

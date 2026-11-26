@@ -128,7 +128,7 @@ function isEmptyEdit(e: EditState) {
 export default function QuickNotes() {
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [showArchived, setShowArchived] = useState(false);
+  const showArchived = searchParams.get("view") === "archive";
   const [draft, setDraft] = useState("");
   const [draftColor, setDraftColor] = useState("gray");
   const [takeNoteOpen, setTakeNoteOpen] = useState(false);
@@ -188,38 +188,30 @@ export default function QuickNotes() {
     return () => window.removeEventListener("keydown", onKey);
   }, [selected, hoverNoteId]);
 
+  function setArchiveView(next: boolean) {
+    setSelected(new Set());
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (next) params.set("view", "archive");
+        else params.delete("view");
+        return params;
+      },
+      { replace: false }
+    );
+  }
+
   // Close archive on Escape
   useEffect(() => {
     function onEsc(e: globalThis.KeyboardEvent) {
       if (e.key === "Escape" && showArchived && !editing && !confirmTrash && !confirmDeleteEdit) {
         e.preventDefault();
-        setShowArchived(false);
+        setArchiveView(false);
       }
     }
     window.addEventListener("keydown", onEsc);
     return () => window.removeEventListener("keydown", onEsc);
   }, [showArchived, editing, confirmTrash, confirmDeleteEdit]);
-
-  // Close archive on browser back button
-  useEffect(() => {
-    if (showArchived) {
-      window.history.pushState({ hollowArchive: true }, "");
-      const onPop = () => {
-        setShowArchived(false);
-      };
-      window.addEventListener("popstate", onPop);
-      return () => {
-        window.removeEventListener("popstate", onPop);
-      };
-    }
-  }, [showArchived]);
-
-  // Also close archive when navigating away from notes section
-  useEffect(() => {
-    return () => {
-      setShowArchived(false);
-    };
-  }, []);
 
   const { data: library } = useQuery({
     queryKey: ["quicknotes", "library"],
@@ -556,7 +548,7 @@ export default function QuickNotes() {
         <div className="flex items-center justify-between max-w-4xl mx-auto mb-8 px-2">
           <button
             type="button"
-            onClick={() => setShowArchived(false)}
+            onClick={() => setArchiveView(false)}
             className="inline-flex items-center gap-2 rounded-xl border border-border/60 bg-surface-1 hover:bg-surface-2 px-3.5 py-2 text-xs font-medium text-secondary hover:text-primary transition-colors"
           >
             <ArrowLeft size={14} />
@@ -674,10 +666,7 @@ export default function QuickNotes() {
           <div className="flex items-center justify-center gap-2 mt-4">
             <button
               type="button"
-              onClick={() => {
-                setShowArchived(true);
-                setSelected(new Set());
-              }}
+              onClick={() => setArchiveView(true)}
               className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold chip-idle hover:text-primary transition-colors"
             >
               <Archive size={13} />
@@ -721,6 +710,7 @@ export default function QuickNotes() {
               <div
                 className={clsx(dragging && "opacity-70")}
                 onMouseEnter={() => setHoverNoteId(note.id)}
+                onMouseLeave={() => setHoverNoteId((cur) => (cur === note.id ? null : cur))}
               >
                 <NoteCard
                   note={note}
@@ -748,6 +738,7 @@ export default function QuickNotes() {
             <div
               className={clsx(dragging && "opacity-70")}
               onMouseEnter={() => setHoverNoteId(note.id)}
+              onMouseLeave={() => setHoverNoteId((cur) => (cur === note.id ? null : cur))}
             >
               <NoteCard
                 note={note}

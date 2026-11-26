@@ -1,14 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, MoreHorizontal, Plus, Repeat } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, MoreHorizontal, Plus, Repeat, Trash2 } from "lucide-react";
 import clsx from "clsx";
-import { createTask, fetchTasks, updateTask, fetchTaskClasses, updateTaskClassesOrder, renameTaskClass, deleteTaskClass } from "../lib/api";
-import { dismissTaskNotification } from "../lib/notify";
+import { createTask, deleteTask, fetchTasks, updateTask, fetchTaskClasses, updateTaskClassesOrder, renameTaskClass, deleteTaskClass } from "../lib/api";
+import { dismissTaskNotification, requestReminderPermissionIfNeeded } from "../lib/notify";
 import { Button } from "../components/ui/button";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Dialog, DialogContent } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
 import { DateTimePicker } from "../components/DateTimePicker";
-import type { TaskRepeatRule } from "../lib/types";
+import type { Task, TaskRepeatRule } from "../lib/types";
 import { RepeatField, repeatPayload } from "../components/RepeatPanel";
 import { FocusField } from "../components/FocusField";
 import { GroupFilterBar, GroupSelector, ManageClassesDialog } from "../components/GroupSelector";
@@ -20,7 +21,6 @@ import {
   FOCUS_TEXT,
   formatTaskTime,
   normalizeFocus,
-  sortTasksByPriority,
   type TaskFocus,
 } from "../lib/taskFocus";
 import {
@@ -81,6 +81,7 @@ export default function CalendarPage() {
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [editing, setEditing] = useState<EditDraft | null>(null);
+  const [confirmDeleteEdit, setConfirmDeleteEdit] = useState(false);
   const [dropKey, setDropKey] = useState<string | null>(null);
   const pullStartY = useRef<number | null>(null);
   const swipeStartX = useRef<number | null>(null);
@@ -133,7 +134,8 @@ export default function CalendarPage() {
   const filteredTasks = useMemo(() => {
     if (!tasks) return [];
     if (selectedGroup === "All") return tasks;
-    return tasks.filter((t) => (t.group || "").trim() === selectedGroup);
+    const target = selectedGroup.toLowerCase();
+    return tasks.filter((t) => (t.group || "").trim().toLowerCase() === target);
   }, [tasks, selectedGroup]);
 
   const dated = useMemo(() => datedTasks(filteredTasks), [filteredTasks]);
@@ -177,10 +179,74 @@ export default function CalendarPage() {
         repeatCount?: number | null;
       };
     }) => updateTask(id, patch),
-    onSuccess: () => {
+    onMutate: async ({ id, patch }) => {
+      if (patch.done) dismissTaskNotification(id);
+      await queryClient.cancelQueries({ queryKey: ["tasks"] });
+      const prev = queryClient.getQueryData<Task[]>(["tasks"]);
+      queryClient.setQueryData<Task[]>(["tasks"], (old) =>
+        (old ?? []).map((t) => {
+          if (t.id === id) {
+            return {
+              ...t,
+              ...(patch.done !== undefined ? { done: patch.done } : {}),
+              ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt } : {}),
+              ...(patch.focus !== undefined ? { focus: patch.focus } : {}),
+              ...(patch.title !== undefined ? { title: patch.title } : {}),
+            };
+          }
+          if (t.subtasks?.some((s) => s.id === id)) {
+            return {
+              ...t,
+              subtasks: t.subtasks.map((s) =>
+                s.id === id
+                  ? {
+                      ...s,
+                      ...(patch.done !== undefined ? { done: patch.done } : {}),
+                      ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt } : {}),
+                      ...(patch.focus !== undefined ? { focus: patch.focus } : {}),
+                      ...(patch.title !== undefined ? { title: patch.title } : {}),
+                    }
+                  : s
+              ),
+            };
+          }
+          return t;
+        })
+      );
+      return { prev };
+    },
+    onError: (_e, _v, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(["tasks"], ctx.prev);
+    },
+    onSettled: () => {
       invalidate();
+    },
+    onSuccess: () => {
       setEditing(null);
     },
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => {
+      dismissTaskNotification(id);
+      return deleteTask(id);
+    },
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: ["tasks"] });
+      const prev = queryClient.getQueryData<Task[]>(["tasks"]);
+      queryClient.setQueryData<Task[]>(["tasks"], (old) =>
+        (old ?? [])
+          .filter((t) => t.id !== id)
+          .map((t) => ({
+            ...t,
+            subtasks: t.subtasks?.filter((s) => s.id !== id),
+          }))
+      );
+      return { prev };
+    },
+    onError: (_e, _id, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(["tasks"], ctx.prev);
+    },
+    onSettled: invalidate,
   });
 
   function shiftMonth(dir: -1 | 1) {
@@ -194,6 +260,11 @@ export default function CalendarPage() {
   function monthSwipeHandlers() {
     return {
       onPointerDown: (e: React.PointerEvent) => {
+        const el = e.target as HTMLElement | null;
+        if (el?.closest('[draggable="true"], button, input, textarea')) {
+          swipeStartX.current = null;
+          return;
+        }
         swipeStartX.current = e.clientX;
         didSwipe.current = false;
       },
@@ -286,7 +357,10 @@ export default function CalendarPage() {
   }
 
   function toggleTask(t: CalendarTask) {
-    if (t.virtual) return;
+    if (t.virtual) {
+      beginEdit(t);
+      return;
+    }
     if (!t.done) dismissTaskNotification(t.id);
     update.mutate({ id: t.id, patch: { done: !t.done } });
   }
@@ -299,11 +373,7 @@ export default function CalendarPage() {
         ? selected.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })
         : formatMonthTitle(cursor);
 
-  function sortDayTasks(list: CalendarTask[]) {
-    return sortTasksByPriority(list);
-  }
-
-  const dayTasks = sortDayTasks(tasksOnDay(byDay, selected));
+  const dayTasks = tasksOnDay(byDay, selected);
 
   function renderMonthCell(day: Date) {
     const key = dayKey(day);
@@ -312,7 +382,7 @@ export default function CalendarPage() {
     const isSelected = sameDay(day, selected);
     const isPast = day < today;
     const isWeekend = day.getDay() === 0 || day.getDay() === 6;
-    const dayList = sortDayTasks(tasksOnDay(byDay, day));
+    const dayList = tasksOnDay(byDay, day);
     const isDrop = dropKey === key;
 
     return (
@@ -369,29 +439,42 @@ export default function CalendarPage() {
               <div
                 key={t.id}
                 draggable={!t.virtual}
+                onClick={(e) => e.stopPropagation()}
                 onDragStart={(e) => {
                   e.stopPropagation();
+                  swipeStartX.current = null;
                   onDragStart(e, t);
                 }}
                 className={clsx(
                   "focus-pill w-full flex items-center gap-1 py-[3px] text-left",
                   FOCUS_SOFT_BG[focus],
-                  t.virtual && "opacity-55",
+                  t.virtual && "opacity-65",
                   t.done && "opacity-55"
                 )}
               >
                 <button
                   type="button"
                   className={clsx(
-                    "h-2.5 w-2.5 shrink-0 rounded-[3px] border bg-surface-1/50",
-                    t.done ? "bg-accent border-accent" : "border-secondary/40 hover:border-accent"
+                    "h-3.5 w-3.5 shrink-0 rounded-[4px] border flex items-center justify-center transition-colors",
+                    t.virtual
+                      ? "border-secondary/40 bg-surface-1/40 text-secondary"
+                      : t.done
+                        ? "bg-accent border-accent text-surface-0"
+                        : "border-secondary/50 bg-surface-1/60 hover:border-accent"
                   )}
                   onClick={(e) => {
                     e.stopPropagation();
-                    if (!t.virtual) toggleTask(t);
+                    toggleTask(t);
                   }}
-                  aria-label={t.done ? "Mark incomplete" : "Mark complete"}
-                />
+                  title={t.virtual ? "Repeating occurrence (click to edit series)" : t.done ? "Mark incomplete" : "Mark complete"}
+                  aria-label={t.virtual ? "Repeating occurrence" : t.done ? "Mark incomplete" : "Mark complete"}
+                >
+                  {t.virtual ? (
+                    <Repeat size={8} />
+                  ) : t.done ? (
+                    <Check size={9} strokeWidth={3} />
+                  ) : null}
+                </button>
                 <button
                   type="button"
                   className="flex-1 min-w-0 text-left flex items-center gap-1 overflow-hidden"
@@ -425,7 +508,7 @@ export default function CalendarPage() {
     const inMonth = day.getMonth() === cursor.getMonth();
     const isToday = sameDay(day, today);
     const isSelected = sameDay(day, selected);
-    const open = sortDayTasks(tasksOnDay(byDay, day)).filter((t) => !t.done);
+    const open = tasksOnDay(byDay, day).filter((t) => !t.done);
     const isDrop = dropKey === key;
     return (
       <button
@@ -686,7 +769,7 @@ export default function CalendarPage() {
       ) : view === "week" ? (
         <div className="space-y-2">
           {weekDays(selected).map((day) => {
-            const list = sortDayTasks(tasksOnDay(byDay, day));
+            const list = tasksOnDay(byDay, day);
             const isSel = sameDay(day, selected);
             const isToday = sameDay(day, today);
             return (
@@ -697,6 +780,7 @@ export default function CalendarPage() {
                   e.preventDefault();
                   setDropKey(dayKey(day));
                 }}
+                onDragLeave={() => setDropKey((k) => (k === dayKey(day) ? null : k))}
                 onDrop={(e) => onDropDay(e, day)}
                 className={clsx(
                   "rounded-xl border p-3 cursor-pointer",
@@ -745,23 +829,19 @@ export default function CalendarPage() {
                     <Plus size={16} />
                   </button>
                 </div>
-                {list.map((t) => (
-                  <div
-                    key={t.id}
-                    draggable={!t.virtual}
-                    onDragStart={(e) => onDragStart(e, t)}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      beginEdit(t);
-                    }}
-                    className={clsx(
-                      "text-sm py-1 truncate cursor-grab",
-                      t.done && "line-through text-secondary"
-                    )}
-                  >
-                    {t.title}
+                {list.length > 0 && (
+                  <div className="space-y-1.5" onClick={(e) => e.stopPropagation()}>
+                    {list.map((t) => (
+                      <TaskRow
+                        key={t.id}
+                        task={t}
+                        onDragStart={onDragStart}
+                        onToggle={() => toggleTask(t)}
+                        onEdit={() => beginEdit(t)}
+                      />
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
             );
           })}
@@ -795,7 +875,7 @@ export default function CalendarPage() {
             .filter((k) => parseDayKey(k) >= addDays(today, -7))
             .map((key) => {
               const day = parseDayKey(key);
-              const list = sortDayTasks(byDay.get(key) ?? []);
+              const list = byDay.get(key) ?? [];
               return (
                 <section key={key}>
                   <button
@@ -886,16 +966,17 @@ export default function CalendarPage() {
                   className="flex-1"
                   variant="accent"
                   disabled={!draft.title.trim() || create.isPending}
-                  onClick={() =>
+                  onClick={() => {
+                    if (draft.due) requestReminderPermissionIfNeeded();
                     create.mutate({
                       title: draft.title.trim(),
                       description: draft.description.trim() || undefined,
-                      group: draft.group.trim() || undefined,
+                      group: draft.group.trim(),
                       dueAt: draft.due ? draft.due.toISOString() : undefined,
                       focus: draft.focus,
                       ...repeatPayload(draft),
-                    })
-                  }
+                    });
+                  }}
                 >
                   {create.isPending ? "Adding…" : "Add task"}
                 </Button>
@@ -953,15 +1034,25 @@ export default function CalendarPage() {
                 value={editing.focus}
                 onChange={(focus) => setEditing({ ...editing, focus })}
               />
-              <div className="flex gap-2">
-                <Button className="flex-1" variant="ghost" onClick={() => setEditing(null)}>
+              <div className="flex items-center gap-1.5 pt-1">
+                <button
+                  type="button"
+                  title="Delete task"
+                  className="p-1.5 rounded-md text-secondary hover:text-danger transition-colors"
+                  onClick={() => setConfirmDeleteEdit(true)}
+                >
+                  <Trash2 size={14} />
+                </button>
+                <span className="flex-1" />
+                <Button className="flex-1 max-w-[10rem]" variant="ghost" onClick={() => setEditing(null)}>
                   Cancel
                 </Button>
                 <Button
                   className="flex-1"
                   variant="accent"
                   disabled={!editing.title.trim() || update.isPending}
-                  onClick={() =>
+                  onClick={() => {
+                    if (editing.due) requestReminderPermissionIfNeeded();
                     update.mutate({
                       id: editing.id,
                       patch: {
@@ -972,8 +1063,8 @@ export default function CalendarPage() {
                         focus: editing.focus,
                         ...repeatPayload(editing),
                       },
-                    })
-                  }
+                    });
+                  }}
                 >
                   {update.isPending ? "Saving…" : "Save"}
                 </Button>
@@ -982,6 +1073,20 @@ export default function CalendarPage() {
           )}
         </DialogContent>
       </Dialog>
+
+      <ConfirmDialog
+        open={confirmDeleteEdit}
+        onOpenChange={setConfirmDeleteEdit}
+        title="Move to recycle bin?"
+        message={`Move "${editing?.title ?? ""}" to the recycle bin? You can restore it within 7 days.`}
+        confirmLabel="Move"
+        onConfirm={() => {
+          if (!editing) return;
+          remove.mutate(editing.id);
+          setConfirmDeleteEdit(false);
+          setEditing(null);
+        }}
+      />
 
       {/* ── Manage classes dialog ───────────────────────────────── */}
       <ManageClassesDialog
@@ -1038,15 +1143,25 @@ function TaskRow({
     >
       <button
         type="button"
-        onClick={onToggle}
-        disabled={!!task.virtual}
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggle();
+        }}
+        title={task.virtual ? "Repeating occurrence (click to edit series)" : task.done ? "Mark incomplete" : "Mark complete"}
         className={clsx(
           "h-4 w-4 shrink-0 rounded border flex items-center justify-center transition-colors",
-          task.done ? "bg-accent border-accent text-surface-0" : "border-border hover:border-accent bg-surface-1/60",
-          task.virtual && "opacity-40"
+          task.virtual
+            ? "border-border bg-surface-1/40 text-secondary opacity-70"
+            : task.done
+              ? "bg-accent border-accent text-surface-0"
+              : "border-border hover:border-accent bg-surface-1/60"
         )}
       >
-        {task.done && <Check size={11} strokeWidth={3} />}
+        {task.virtual ? (
+          <Repeat size={10} />
+        ) : task.done ? (
+          <Check size={11} strokeWidth={3} />
+        ) : null}
       </button>
       <button type="button" onClick={onEdit} className="flex-1 min-w-0 text-left flex items-center gap-2">
         <span className={clsx("text-sm text-primary font-medium truncate flex-1", task.done && "line-through text-secondary")}>

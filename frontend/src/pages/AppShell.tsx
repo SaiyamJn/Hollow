@@ -105,10 +105,20 @@ export default function AppShell() {
     queryKey: ["tasks"],
     queryFn: fetchTasks,
     enabled: taskPollReady,
-    refetchInterval: 10_000,
+    refetchInterval: 60_000,
   });
   useEffect(() => {
-    if (tasks) notifyDueTasks(tasks);
+    if (!tasks) return;
+    notifyDueTasks(tasks);
+    const id = window.setInterval(() => notifyDueTasks(tasks), 15_000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") notifyDueTasks(tasks);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, [tasks]);
 
   // Real-time task synchronization across Web and Mobile

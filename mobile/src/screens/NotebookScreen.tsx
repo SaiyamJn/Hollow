@@ -762,10 +762,6 @@ export default function NotebookScreen({ route, navigation }: any) {
 }
 
 const styles = StyleSheet.create({
-  cardInner: {
-    paddingHorizontal: 14,
-    paddingVertical: 4,
-  },
   sectionRow: { flexDirection: "row", alignItems: "center", gap: 4 },
   sectionOpen: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 12, minWidth: 0 },
   pages: { marginLeft: 7, paddingLeft: 14, borderLeftWidth: StyleSheet.hairlineWidth, paddingBottom: 8 },

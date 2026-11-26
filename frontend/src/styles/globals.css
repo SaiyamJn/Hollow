@@ -123,10 +123,15 @@ html {
 }
 h1, h2, h3, h4, h5, h6, strong, b { font-weight: 500; }
 
-/* Smooth fluid transitions for buttons and cards */
-button, input, select, textarea, .glass, .glass-input {
-  transition-property: color, background-color, border-color, box-shadow, transform, opacity;
-  transition-duration: 0.18s;
+/* Smooth fluid transitions for interactive controls */
+button, select {
+  transition-property: color, background-color, border-color, opacity;
+  transition-duration: 0.16s;
+  transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+}
+input, textarea, .glass, .glass-input {
+  transition-property: color, border-color;
+  transition-duration: 0.14s;
   transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
 }
 

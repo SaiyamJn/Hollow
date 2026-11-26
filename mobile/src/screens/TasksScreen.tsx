@@ -15,7 +15,7 @@ import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { createTask, createQuickNote, deleteTask, fetchTasks, updateTask, fetchTaskClasses, updateTaskClassesOrder, renameTaskClass, deleteTaskClass } from "../lib/api";
 import { dismissTaskNotifications } from "../lib/notifications";
-import { animateListChange, animateTaskComplete } from "../lib/motion";
+import { animateTaskComplete } from "../lib/motion";
 import type { Task } from "../lib/types";
 import { useTheme } from "../contexts/theme";
 import { Fab } from "../components/Fab";
@@ -222,7 +222,10 @@ export default function TasksScreen() {
       };
     }) => updateTask(id, patch),
     onMutate: async ({ id, patch }) => {
-      if (patch.done) void dismissTaskNotifications(id);
+      if (patch.done) {
+        void dismissTaskNotifications(id);
+        animateTaskComplete();
+      }
       await queryClient.cancelQueries({ queryKey: ["tasks"] });
       const prev = queryClient.getQueryData<Task[]>(["tasks"]);
       if (patch.done !== undefined || patch.starred !== undefined || patch.focus !== undefined) {
@@ -280,7 +283,23 @@ export default function TasksScreen() {
       void dismissTaskNotifications(id);
       return deleteTask(id);
     },
-    onSuccess: invalidate,
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: ["tasks"] });
+      const prev = queryClient.getQueryData<Task[]>(["tasks"]);
+      queryClient.setQueryData<Task[]>(["tasks"], (old) =>
+        (old ?? [])
+          .filter((t) => t.id !== id)
+          .map((t) => ({
+            ...t,
+            subtasks: t.subtasks?.filter((s) => s.id !== id),
+          }))
+      );
+      return { prev };
+    },
+    onError: (_e, _id, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(["tasks"], ctx.prev);
+    },
+    onSettled: invalidate,
   });
 
   function openCreate(title: string) {
@@ -568,7 +587,11 @@ export default function TasksScreen() {
                 </Pressable>
                 <Pressable
                   style={{ flexShrink: 0 }}
-                  onPress={() => update.mutate({ id: task.id, patch: { done: !task.done } })}
+                  hitSlop={10}
+                  onPress={() => {
+                    void Haptics.selectionAsync();
+                    update.mutate({ id: task.id, patch: { done: !task.done } });
+                  }}
                 >
                   <Feather
                     name={task.done ? "check-square" : "square"}
@@ -605,13 +628,14 @@ export default function TasksScreen() {
                     )}
                     {subtasks.length > 0 && (
                       <Pressable
-                        onPress={() =>
+                        onPress={(e) => {
+                          e.stopPropagation?.();
                           setExpanded((prev) => {
                             const next = new Set(prev);
                             next.has(task.id) ? next.delete(task.id) : next.add(task.id);
                             return next;
-                          })
-                        }
+                          });
+                        }}
                         hitSlop={6}
                         style={{
                           flexDirection: "row",
@@ -765,11 +789,11 @@ export default function TasksScreen() {
           onChange={setDraft}
           onSubmit={() => {
             if (!draft?.title.trim() || create.isPending) return;
-            const assignedGroup = (draft.group?.trim() || (selectedGroup !== "All" ? selectedGroup : defaultClass) || "").trim();
+            const assignedGroup = (draft.group ?? "").trim();
             create.mutate({
               title: draft.title.trim(),
               description: draft.description.trim() || undefined,
-              group: assignedGroup || undefined,
+              group: assignedGroup,
               dueAt: draft.due ? draft.due.toISOString() : undefined,
               focus: draft.focus ?? "none",
               ...repeatPayload(draft),
@@ -951,15 +975,6 @@ const styles = StyleSheet.create({
     fontWeight: "700",
     letterSpacing: 0.8,
     textAlign: "left",
-  },
-  completedHeader: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "flex-start",
-    gap: 6,
-    marginTop: 16,
-    marginBottom: 8,
-    paddingVertical: 4,
   },
   taskCard: { paddingHorizontal: 12, paddingVertical: 4 },
   taskRow: { flexDirection: "row", alignItems: "center", gap: 10, paddingVertical: 8 },

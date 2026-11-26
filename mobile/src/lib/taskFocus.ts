@@ -106,37 +106,6 @@ export function withAlpha(hexOrRgb: string, alpha: number): string {
   return hexOrRgb;
 }
 
-/** Soft washes — prefer `useFocusColors().washFor` when custom tints are enabled. */
-export function focusWash(focus: TaskFocus, accent = "#0cb879"): string {
-  switch (focus) {
-    case "critical":
-      return "rgba(220, 38, 38, 0.16)";
-    case "steady":
-      return withAlpha(accent, 0.18);
-    case "swift":
-      return "rgba(180, 83, 9, 0.16)";
-    case "quiet":
-      return "rgba(100, 116, 139, 0.14)";
-    default:
-      return "transparent";
-  }
-}
-
-export function focusBorder(focus: TaskFocus, accent = "#0cb879", fallback = "#b9ddcb"): string {
-  switch (focus) {
-    case "critical":
-      return "rgba(220, 38, 38, 0.28)";
-    case "steady":
-      return withAlpha(accent, 0.32);
-    case "swift":
-      return "rgba(180, 83, 9, 0.3)";
-    case "quiet":
-      return "rgba(100, 116, 139, 0.28)";
-    default:
-      return fallback;
-  }
-}
-
 export function compareTaskPriority<
   T extends {
     done?: boolean;

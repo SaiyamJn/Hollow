@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { updateTask } from "../lib/api";
 import {
@@ -8,59 +8,74 @@ import {
   subscribeReminderPrompt,
   type ReminderPrompt,
 } from "../lib/notify";
+import type { Task } from "../lib/types";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent } from "./ui/dialog";
 
 export function TaskReminderDialog() {
   const queryClient = useQueryClient();
-  const [prompt, setPrompt] = useState<ReminderPrompt | null>(null);
+  const [queue, setQueue] = useState<ReminderPrompt[]>([]);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => subscribeReminderPrompt(setPrompt), []);
-  useEffect(
-    () =>
-      subscribeReminderClear((taskId) => {
-        setPrompt((current) => (current?.taskId === taskId ? null : current));
-      }),
-    []
-  );
+  const enqueue = useCallback((next: ReminderPrompt) => {
+    setQueue((cur) => {
+      const idx = cur.findIndex((p) => p.taskId === next.taskId);
+      if (idx >= 0) {
+        const copy = cur.slice();
+        copy[idx] = next;
+        return copy;
+      }
+      return [...cur, next];
+    });
+  }, []);
+
+  const clearId = useCallback((taskId: string) => {
+    setQueue((cur) => cur.filter((p) => p.taskId !== taskId));
+  }, []);
+
+  useEffect(() => subscribeReminderPrompt(enqueue), [enqueue]);
+  useEffect(() => subscribeReminderClear(clearId), [clearId]);
+
+  const prompt = queue[0] ?? null;
 
   async function onComplete() {
     if (!prompt) return;
+    const taskId = prompt.taskId;
     setBusy(true);
     try {
-      await updateTask(prompt.taskId, { done: true });
-      // Close the system notification + clear the in-app prompt immediately so
-      // completing from the notification center doesn't leave it lingering.
-      dismissTaskNotification(prompt.taskId);
+      queryClient.setQueryData<Task[]>(["tasks"], (old) =>
+        (old ?? []).map((t) => (t.id === taskId ? { ...t, done: true } : t))
+      );
+      await updateTask(taskId, { done: true });
+      dismissTaskNotification(taskId);
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
     } catch {
-      // Even if the API call fails, dismiss the notification so it doesn't linger.
-      dismissTaskNotification(prompt.taskId);
+      dismissTaskNotification(taskId);
     } finally {
-      setPrompt(null);
+      clearId(taskId);
       setBusy(false);
     }
   }
 
   function onSnooze() {
     if (!prompt) return;
+    const target = prompt;
     try {
-      snoozeTaskReminder(prompt.taskId, prompt.title, prompt.kind);
+      snoozeTaskReminder(target.taskId, target.title, target.kind);
     } finally {
-      setPrompt(null);
+      clearId(target.taskId);
     }
   }
 
-  const heading =
-    prompt?.kind === "overdue" ? "Task overdue" : prompt?.kind === "due" ? "Task due" : "Reminder";
-
   if (!prompt) return null;
 
+  const heading =
+    prompt.kind === "overdue" ? "Task overdue" : prompt.kind === "due" ? "Task due" : "Reminder";
+
   return (
-    <Dialog open onOpenChange={(open) => !open && setPrompt(null)}>
+    <Dialog open onOpenChange={(open) => !open && clearId(prompt.taskId)}>
       <DialogContent title={heading}>
-        <p className="text-sm text-primary text-center font-medium">{prompt?.title}</p>
+        <p className="text-sm text-primary text-center font-medium">{prompt.title}</p>
         <p className="text-xs text-secondary text-center mt-2">
           Complete it now, or I’ll nudge you again in an hour.
         </p>

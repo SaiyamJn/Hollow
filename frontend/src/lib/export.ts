@@ -38,11 +38,6 @@ export function downloadMarkdown(filename: string, markdown: string) {
   downloadText(`${sanitizeFilename(filename)}.md`, markdown, "text/markdown;charset=utf-8");
 }
 
-/** Download the given content as a `.txt` file (used for plain notes/lists). */
-export function downloadTextFile(filename: string, text: string) {
-  downloadText(`${sanitizeFilename(filename)}.txt`, text, "text/plain;charset=utf-8");
-}
-
 /**
  * Print rendered HTML as a PDF via the browser's print dialog. The printable
  * HTML is written into a hidden iframe so the app UI stays untouched.

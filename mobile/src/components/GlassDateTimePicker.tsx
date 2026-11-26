@@ -83,17 +83,25 @@ function RollingColumn({
   const { colors } = useTheme();
   const ref = useRef<ScrollView>(null);
   const dragging = useRef(false);
+  const skipNextSync = useRef(false);
   const index = Math.max(0, items.indexOf(value));
 
   useEffect(() => {
     if (dragging.current) return;
+    if (skipNextSync.current) {
+      skipNextSync.current = false;
+      return;
+    }
     ref.current?.scrollTo({ y: index * ITEM_H, animated: true });
   }, [index]);
 
   function commit(offsetY: number) {
     const i = Math.min(items.length - 1, Math.max(0, Math.round(offsetY / ITEM_H)));
     const next = items[i];
-    if (next !== value) onChange(next);
+    if (next !== value) {
+      skipNextSync.current = true;
+      onChange(next);
+    }
     dragging.current = false;
   }
 

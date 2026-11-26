@@ -1,11 +1,12 @@
 import type { Task } from "./types";
 
 // Browser notifications for due tasks. The web app can only notify while a
-// tab is open, so a poller (AppShell) calls notifyDueTasks with fresh data.
+// tab is open, so AppShell runs notifyDueTasks on updates, visibility, and a regular tick.
 const PREF_KEY = "hollow-task-reminders";
 const SENT_KEY = "hollow-notified-tasks";
 const SNOOZE_KEY = "hollow-notif-snooze";
 const SNOOZE_MS = 60 * 60 * 1000;
+const OVERDUE_GRACE_MS = 6 * 60 * 60 * 1000;
 
 export type ReminderPrompt = {
   taskId: string;
@@ -13,18 +14,18 @@ export type ReminderPrompt = {
   kind: "due" | "overdue" | "reminder";
 };
 
-type PromptListener = (prompt: ReminderPrompt | null) => void;
+type PromptListener = (prompt: ReminderPrompt) => void;
 type ClearListener = (taskId: string) => void;
 let promptListener: PromptListener | null = null;
 let clearListener: ClearListener | null = null;
 const openNotifications = new Map<string, Notification>();
 const snoozeTimers = new Map<string, number>();
-
+const upcomingTimers = new Map<string, { timer: number; dueMs: number }>();
 const pendingPrompts = new Map<string, ReminderPrompt>();
 
 function emitPrompt(prompt: ReminderPrompt) {
-  if (typeof document !== "undefined" && document.visibilityState === "visible") {
-    promptListener?.(prompt);
+  if (typeof document !== "undefined" && document.visibilityState === "visible" && promptListener) {
+    promptListener(prompt);
   } else {
     pendingPrompts.set(prompt.taskId, prompt);
   }
@@ -32,13 +33,10 @@ function emitPrompt(prompt: ReminderPrompt) {
 
 function flushPendingPrompts() {
   if (typeof document !== "undefined" && document.visibilityState === "visible" && promptListener) {
-    if (pendingPrompts.size > 0) {
-      const next = pendingPrompts.values().next().value;
-      if (next) {
-        pendingPrompts.delete(next.taskId);
-        promptListener(next);
-      }
+    for (const next of pendingPrompts.values()) {
+      promptListener(next);
     }
+    pendingPrompts.clear();
   }
 }
 
@@ -63,13 +61,9 @@ export function subscribeReminderClear(listener: ClearListener) {
   };
 }
 
-const upcomingTimers = new Map<string, number>();
-
 export function remindersPref(): boolean {
   if (typeof window === "undefined") return false;
-  const pref = localStorage.getItem(PREF_KEY);
-  if (pref === "false") return false;
-  return true;
+  return localStorage.getItem(PREF_KEY) !== "false";
 }
 
 function getSnoozes(): Record<string, number> {
@@ -84,17 +78,31 @@ function setSnoozes(map: Record<string, number>) {
   localStorage.setItem(SNOOZE_KEY, JSON.stringify(map));
 }
 
+/** Prompt for browser notification permission on user gesture when reminders are enabled. */
+export function requestReminderPermissionIfNeeded() {
+  if (typeof window === "undefined" || !("Notification" in window)) return;
+  if (!remindersPref()) return;
+  if (Notification.permission === "default") {
+    void Notification.requestPermission().catch(() => undefined);
+  }
+}
+
 /** Returns the effective state (false if explicitly disabled). */
 export async function setRemindersEnabled(on: boolean): Promise<boolean> {
-  if (typeof window === "undefined") {
-    return false;
-  }
+  if (typeof window === "undefined") return false;
   if (!on) {
     localStorage.setItem(PREF_KEY, "false");
+    for (const entry of upcomingTimers.values()) window.clearTimeout(entry.timer);
+    upcomingTimers.clear();
+    for (const timer of snoozeTimers.values()) window.clearTimeout(timer);
+    snoozeTimers.clear();
+    for (const n of openNotifications.values()) n.close();
+    openNotifications.clear();
+    pendingPrompts.clear();
     return false;
   }
   localStorage.setItem(PREF_KEY, "true");
-  if ("Notification" in window && Notification.permission !== "granted" && Notification.permission !== "denied") {
+  if ("Notification" in window && Notification.permission === "default") {
     try {
       await Notification.requestPermission();
     } catch {
@@ -108,7 +116,7 @@ export function dismissTaskNotification(taskId: string) {
   pendingPrompts.delete(taskId);
   const upcoming = upcomingTimers.get(taskId);
   if (upcoming) {
-    window.clearTimeout(upcoming);
+    window.clearTimeout(upcoming.timer);
     upcomingTimers.delete(taskId);
   }
   const timer = snoozeTimers.get(taskId);
@@ -131,11 +139,10 @@ export function snoozeTaskReminder(
   title = "Task",
   kind: ReminderPrompt["kind"] = "reminder"
 ) {
-  pendingPrompts.delete(taskId);
+  dismissTaskNotification(taskId);
   const snoozes = getSnoozes();
   snoozes[taskId] = Date.now() + SNOOZE_MS;
   setSnoozes(snoozes);
-  dismissTaskNotification(taskId);
   try {
     const sent = new Set<string>(JSON.parse(localStorage.getItem(SENT_KEY) ?? "[]"));
     for (const key of [...sent]) {
@@ -145,8 +152,6 @@ export function snoozeTaskReminder(
   } catch {
     // ignore
   }
-  const prev = snoozeTimers.get(taskId);
-  if (prev) window.clearTimeout(prev);
   const timer = window.setTimeout(() => {
     snoozeTimers.delete(taskId);
     const current = getSnoozes();
@@ -183,16 +188,27 @@ function showSystemNotification(taskId: string, title: string, kind: ReminderPro
   }
 }
 
+/** Date-only tasks (stored at midnight local) remind at 9:00 AM local, matching mobile. */
+function reminderMs(dueAtIso: string): number {
+  const d = new Date(dueAtIso);
+  if (Number.isNaN(d.getTime())) return NaN;
+  if (d.getHours() === 0 && d.getMinutes() === 0 && d.getSeconds() === 0) {
+    d.setHours(9, 0, 0, 0);
+  }
+  return d.getTime();
+}
+
 export function notifyDueTasks(tasks: Task[]) {
   if (!remindersPref()) return;
   const sent = new Set<string>(JSON.parse(localStorage.getItem(SENT_KEY) ?? "[]"));
   const snoozes = getSnoozes();
   const now = Date.now();
   let changed = false;
+  const openDatedIds = new Set<string>();
   const openIds = new Set<string>();
 
   for (const task of tasks) {
-    if (task.done) {
+    if (task.done || task.deletedAt) {
       dismissTaskNotification(task.id);
       if (snoozes[task.id]) {
         delete snoozes[task.id];
@@ -200,19 +216,44 @@ export function notifyDueTasks(tasks: Task[]) {
       }
       continue;
     }
-    // Skip nested subtasks — remind on the parent only.
     if (task.parentTaskId) continue;
     openIds.add(task.id);
     if (!task.dueAt) continue;
-    const due = new Date(task.dueAt).getTime();
+
+    const due = reminderMs(task.dueAt);
+    if (Number.isNaN(due)) continue;
+    openDatedIds.add(task.id);
 
     const snoozeUntil = snoozes[task.id];
-    if (snoozeUntil && snoozeUntil > now) continue;
+    if (snoozeUntil && snoozeUntil > now) {
+      const existing = upcomingTimers.get(task.id);
+      if (existing) {
+        window.clearTimeout(existing.timer);
+        upcomingTimers.delete(task.id);
+      }
+      if (!snoozeTimers.has(task.id)) {
+        const timer = window.setTimeout(() => {
+          snoozeTimers.delete(task.id);
+          const current = getSnoozes();
+          if (!current[task.id] || current[task.id] > Date.now() + 2_000) return;
+          delete current[task.id];
+          setSnoozes(current);
+          emitPrompt({ taskId: task.id, title: task.title, kind: "reminder" });
+          showSystemNotification(task.id, task.title, "reminder");
+        }, snoozeUntil - now);
+        snoozeTimers.set(task.id, timer);
+      }
+      continue;
+    }
     if (snoozeUntil) delete snoozes[task.id];
 
-    // If due in the future (within next 24h), schedule a timer so it notifies precisely on time
     if (due > now) {
       const ms = due - now;
+      const existing = upcomingTimers.get(task.id);
+      if (existing && existing.dueMs !== due) {
+        window.clearTimeout(existing.timer);
+        upcomingTimers.delete(task.id);
+      }
       if (ms <= 24 * 60 * 60 * 1000 && !upcomingTimers.has(task.id)) {
         const timer = window.setTimeout(async () => {
           upcomingTimers.delete(task.id);
@@ -225,18 +266,24 @@ export function notifyDueTasks(tasks: Task[]) {
               dismissTaskNotification(task.id);
             }
           } catch {
-            dismissTaskNotification(task.id);
+            // If offline, fire using known task data rather than silently skipping.
+            notifyDueTasks([task]);
           }
         }, ms);
-        upcomingTimers.set(task.id, timer);
+        upcomingTimers.set(task.id, { timer, dueMs: due });
       }
       continue;
     }
 
-    // Only fire for tasks that became due recently — not the whole overdue
-    // backlog the first time reminders get switched on.
-    if (now - due > 6 * 60 * 60 * 1000 && !snoozeUntil) continue;
-    const key = `${task.id}:${task.dueAt}`;
+    // Clear any stale future timer if dueAt was moved to the past.
+    const staleUpcoming = upcomingTimers.get(task.id);
+    if (staleUpcoming) {
+      window.clearTimeout(staleUpcoming.timer);
+      upcomingTimers.delete(task.id);
+    }
+
+    if (now - due > OVERDUE_GRACE_MS && !snoozeUntil) continue;
+    const key = `${task.id}:${due}`;
     if (sent.has(key) && !snoozeUntil) continue;
 
     const kind: ReminderPrompt["kind"] = now - due > 60_000 ? "overdue" : "due";
@@ -247,6 +294,13 @@ export function notifyDueTasks(tasks: Task[]) {
     changed = true;
   }
 
+  // Cancel timers for tasks that were removed or had their dueAt cleared.
+  for (const [id, entry] of upcomingTimers.entries()) {
+    if (!openDatedIds.has(id)) {
+      window.clearTimeout(entry.timer);
+      upcomingTimers.delete(id);
+    }
+  }
   for (const id of Object.keys(snoozes)) {
     if (!openIds.has(id)) delete snoozes[id];
   }

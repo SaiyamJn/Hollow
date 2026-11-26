@@ -4,7 +4,7 @@ import { Check, CheckSquare, ChevronDown, ChevronRight, Pencil, Plus, Star, Tras
 import clsx from "clsx";
 import { Link } from "react-router-dom";
 import { createTask, deleteTask, fetchTasks, updateTask, fetchTaskClasses, updateTaskClassesOrder, renameTaskClass, deleteTaskClass } from "../lib/api";
-import { dismissTaskNotification } from "../lib/notify";
+import { dismissTaskNotification, requestReminderPermissionIfNeeded } from "../lib/notify";
 import type { Task } from "../lib/types";
 import { Input } from "../components/ui/input";
 import { Button } from "../components/ui/button";
@@ -175,12 +175,30 @@ export default function Tasks() {
         dueAt?: string | null;
       };
     }) => updateTask(id, patch),
-    onMutate: ({ id, patch }) => {
+    onMutate: async ({ id, patch }) => {
       if (patch.done) {
         dismissTaskNotification(id);
       }
+      await queryClient.cancelQueries({ queryKey: ["tasks"] });
+      const prev = queryClient.getQueryData<Task[]>(["tasks"]);
+      queryClient.setQueryData<Task[]>(["tasks"], (old) =>
+        (old ?? []).map((t) => {
+          if (t.id === id) return { ...t, ...patch };
+          if (t.subtasks?.some((s) => s.id === id)) {
+            return {
+              ...t,
+              subtasks: t.subtasks.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+            };
+          }
+          return t;
+        })
+      );
+      return { prev };
     },
-    onSuccess: invalidate,
+    onError: (_e, _v, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(["tasks"], ctx.prev);
+    },
+    onSettled: invalidate,
   });
   const saveEdit = useMutation({
     mutationFn: ({
@@ -212,7 +230,23 @@ export default function Tasks() {
       dismissTaskNotification(id);
       return deleteTask(id);
     },
-    onSuccess: invalidate,
+    onMutate: async (id) => {
+      await queryClient.cancelQueries({ queryKey: ["tasks"] });
+      const prev = queryClient.getQueryData<Task[]>(["tasks"]);
+      queryClient.setQueryData<Task[]>(["tasks"], (old) =>
+        (old ?? [])
+          .filter((t) => t.id !== id)
+          .map((t) => ({
+            ...t,
+            subtasks: t.subtasks?.filter((s) => s.id !== id),
+          }))
+      );
+      return { prev };
+    },
+    onError: (_e, _id, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(["tasks"], ctx.prev);
+    },
+    onSettled: invalidate,
   });
 
   useEffect(() => {
@@ -252,7 +286,8 @@ export default function Tasks() {
   const filteredTasks = useMemo(() => {
     if (!tasks) return [];
     if (selectedGroup === "All") return tasks;
-    return tasks.filter((t) => (t.group || "").trim() === selectedGroup);
+    const target = selectedGroup.toLowerCase();
+    return tasks.filter((t) => (t.group || "").trim().toLowerCase() === target);
   }, [tasks, selectedGroup]);
 
   function openEdit(task: Task) {
@@ -296,10 +331,11 @@ export default function Tasks() {
 
   function submitDraft() {
     if (!draft?.title.trim() || create.isPending) return;
+    if (draft.due) requestReminderPermissionIfNeeded();
     create.mutate({
       title: draft.title.trim(),
       description: draft.description.trim() || undefined,
-      group: draft.group.trim() || undefined,
+      group: draft.group.trim(),
       dueAt: draft.due ? draft.due.toISOString() : undefined,
       focus: draft.focus,
       ...repeatPayload(draft),
@@ -308,6 +344,7 @@ export default function Tasks() {
 
   function submitEdit() {
     if (!editing?.title.trim() || saveEdit.isPending) return;
+    if (editing.due) requestReminderPermissionIfNeeded();
     saveEdit.mutate({
       id: editing.id,
       patch: {
@@ -362,12 +399,16 @@ export default function Tasks() {
       {/* ── Header ──────────────────────────────────────────────── */}
       <div className="text-center mb-5">
         <h1 className="text-xl font-medium">Tasks</h1>
-        {tasks && tasks.length > 0 && (
+        {tasks && (
           <div className="flex items-center justify-center gap-2 text-xs text-secondary mt-1">
-            <span>
-              {totalOpen} open{completed.length > 0 ? ` · ${completed.length} completed` : ""}
-            </span>
-            <span className="opacity-30">·</span>
+            {tasks.length > 0 && (
+              <>
+                <span>
+                  {totalOpen} open{completed.length > 0 ? ` · ${completed.length} completed` : ""}
+                </span>
+                <span className="opacity-30">·</span>
+              </>
+            )}
             <Link
               to="/recycle-bin?tab=tasks"
               className="inline-flex items-center gap-1 hover:text-primary transition-colors"
@@ -514,7 +555,7 @@ export default function Tasks() {
                         task={task}
                         onPatch={(id, patch) => update.mutate({ id, patch })}
                         onDelete={(id) => remove.mutate(id)}
-                        onHover={() => setHoverTaskId(task.id)}
+                        onHover={(hovering) => setHoverTaskId(hovering ? task.id : null)}
                         onEdit={() => openEdit(task)}
                         onAddSubtask={(title) => createSubtask.mutate({ title, parentTaskId: task.id })}
                       />
@@ -555,7 +596,7 @@ export default function Tasks() {
                       task={task}
                       onPatch={(id, patch) => update.mutate({ id, patch })}
                       onDelete={(id) => remove.mutate(id)}
-                      onHover={() => setHoverTaskId(task.id)}
+                      onHover={(hovering) => setHoverTaskId(hovering ? task.id : null)}
                       onEdit={() => openEdit(task)}
                       onAddSubtask={(title) => createSubtask.mutate({ title, parentTaskId: task.id })}
                     />
@@ -820,7 +861,7 @@ function TaskRow({
   onDelete: (id: string) => void;
   onEdit: () => void;
   onAddSubtask: (title: string) => void;
-  onHover?: () => void;
+  onHover?: (hovering: boolean) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [subtaskDraft, setSubtaskDraft] = useState("");
@@ -840,7 +881,8 @@ function TaskRow({
         "px-4 py-3 transition-all duration-200",
         task.starred && !task.done && "task-row-starred"
       )}
-      onMouseEnter={() => onHover?.()}
+      onMouseEnter={() => onHover?.(true)}
+      onMouseLeave={() => onHover?.(false)}
     >
       {/* Main row */}
       <div className="group flex items-start gap-3">

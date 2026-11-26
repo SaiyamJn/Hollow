@@ -640,12 +640,6 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     padding: 20,
   },
-  overlay: {
-    flex: 1,
-    backgroundColor: "rgba(6, 8, 10, 0.88)",
-    justifyContent: "flex-start",
-  },
-  card: { padding: 20 },
   heading: {
     fontSize: 15,
     fontWeight: "500",

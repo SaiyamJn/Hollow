@@ -356,7 +356,7 @@ router.post("/", async (req: AuthedRequest, res) => {
   }
 
   let taskGroup = (group ?? "").trim();
-  if (!taskGroup && !parentTaskId) {
+  if (group === undefined && !parentTaskId) {
     const prefs = await getUserPreferences(req.userId!);
     if (typeof prefs.defaultTaskGroup === "string" && prefs.defaultTaskGroup.trim()) {
       taskGroup = prefs.defaultTaskGroup.trim();

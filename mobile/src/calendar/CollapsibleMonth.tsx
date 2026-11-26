@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import {
   Animated,
   PanResponder,
@@ -10,7 +10,6 @@ import {
 import { Feather } from "@expo/vector-icons";
 import type { ThemeColors } from "../theme";
 import {
-  addDays,
   dayKey,
   monthGrid,
   sameDay,
@@ -18,7 +17,7 @@ import {
 } from "./dateUtils";
 import type { CalendarTask } from "./taskIndex";
 import { tasksOnDay } from "./taskIndex";
-import { normalizeFocus, sortByFocusPriority } from "../lib/taskFocus";
+import { normalizeFocus } from "../lib/taskFocus";
 import { useFocusColors } from "../contexts/focusColors";
 
 const ROW_H = 52;
@@ -41,7 +40,7 @@ type Props = {
 };
 
 /** TickTick-style month: one week when collapsed, full grid when expanded. */
-export function CollapsibleMonth({
+export const CollapsibleMonth = memo(function CollapsibleMonth({
   colors,
   anchor,
   selected,
@@ -128,7 +127,7 @@ export function CollapsibleMonth({
     const isToday = sameDay(day, today);
     const isSelected = sameDay(day, selected);
     const isPast = day < today;
-    const dayList = sortByFocusPriority(tasksOnDay(byDay, day));
+    const dayList = tasksOnDay(byDay, day);
     // Indicator bars: open tasks first (completed still appear in the day list)
     const bars = dayList.filter((t) => !t.done).slice(0, 3);
 
@@ -233,7 +232,7 @@ export function CollapsibleMonth({
       </Pressable>
     </View>
   );
-}
+});
 
 /** Keep selected day on-screen when month changes. */
 export function ensureSelectedInMonth(selected: Date, monthAnchor: Date): Date {

@@ -13,6 +13,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { useIsFocused } from "@react-navigation/native";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
@@ -58,11 +59,10 @@ function newItemId() {
 
 export default function QuickNotesScreen({ navigation }: any) {
   const { colors } = useTheme();
+  const isFocused = useIsFocused();
   const queryClient = useQueryClient();
   const [showArchived, setShowArchived] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
-  const [draft, setDraft] = useState("");
-  const [draftColor, setDraftColor] = useState("yellow");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [selectMode, setSelectMode] = useState(false);
   const [colorPickerOpen, setColorPickerOpen] = useState(false);
@@ -99,13 +99,13 @@ export default function QuickNotesScreen({ navigation }: any) {
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["quicknotes"] });
 
   useEffect(() => {
-    if (!showArchived) return;
+    if (!isFocused || !showArchived) return;
     const sub = BackHandler.addEventListener("hardwareBackPress", () => {
-      setShowArchived(false);
+      setArchiveView(false);
       return true;
     });
     return () => sub.remove();
-  }, [showArchived]);
+  }, [isFocused, showArchived]);
 
   useEffect(() => {
     const unsub = navigation?.addListener?.("blur", () => {
@@ -115,37 +115,17 @@ export default function QuickNotesScreen({ navigation }: any) {
   }, [navigation]);
 
   useEffect(() => {
-    if (!showArchived || Platform.OS !== "web") return;
+    if (!isFocused || !showArchived || Platform.OS !== "web") return;
     const handleKey = (e: any) => {
       if (e.key === "Escape") {
-        setShowArchived(false);
+        setArchiveView(false);
       }
     };
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       window.addEventListener("keydown", handleKey);
       return () => window.removeEventListener?.("keydown", handleKey);
     }
-  }, [showArchived]);
-
-  const create = useMutation({
-    mutationFn: () =>
-      createQuickNote({
-        content: draft.trim(),
-        color: draftColor,
-        kind: "note",
-        archived: showArchived,
-      }),
-    onSuccess: () => {
-      animateListChange();
-      setDraft("");
-      setDraftColor("yellow");
-      setComposerOpen(false);
-      invalidate();
-    },
-    onError: (err: any) => {
-      Alert.alert("Couldn't add note", err?.response?.data?.error ?? "Try again.");
-    },
-  });
+  }, [isFocused, showArchived]);
   const createBlankNote = useMutation({
     mutationFn: () =>
       createQuickNote({
@@ -358,7 +338,6 @@ export default function QuickNotesScreen({ navigation }: any) {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         decelerationRate={0.96}
-        removeClippedSubviews
         bounces={false}
         scrollEventThrottle={16}
         ListHeaderComponent={
@@ -435,87 +414,17 @@ export default function QuickNotesScreen({ navigation }: any) {
                 </Pressable>
 
                 {composerOpen && (
-                  <View
-                    style={[
-                      styles.composer,
-                      {
-                        backgroundColor:
-                          draftColor !== "gray" ? noteTint(colors, draftColor) : colors.surface1,
-                        borderColor: colors.border,
-                        borderLeftColor: ACCENT_BAR[draftColor] || colors.accent,
-                        marginTop: 10,
-                      },
-                    ]}
-                  >
-                    <TextInput
-                      ref={composerRef}
-                      style={{
-                        color: colors.textPrimary,
-                        fontSize: 16,
-                        minHeight: 88,
-                        maxHeight: 240,
-                        textAlign: "left",
-                        lineHeight: 24,
-                      }}
-                      placeholder="What's on your mind?"
-                      placeholderTextColor={colors.textSecondary}
-                      multiline
-                      scrollEnabled
-                      textAlignVertical="top"
-                      value={draft}
-                      onChangeText={setDraft}
-                    />
-                    <View style={styles.composerRow}>
-                      <View style={[styles.dots, isNarrow && { gap: 8 }]}>
-                        {NOTE_COLOR_KEYS.map((color) => {
-                          const isSelected = draftColor === color;
-                          const size = isNarrow ? 18 : 22;
-                          return (
-                            <TouchableOpacity
-                              key={color}
-                              onPress={() => setDraftColor(color)}
-                              activeOpacity={0.7}
-                              hitSlop={6}
-                              style={{
-                                height: size,
-                                width: size,
-                                borderRadius: size / 2,
-                                backgroundColor: DOT_COLORS[color],
-                                opacity: isSelected ? 1 : 0.35,
-                                transform: [{ scale: isSelected ? 1.15 : 1 }],
-                                borderWidth: isSelected ? 2 : 0,
-                                borderColor: colors.textPrimary,
-                              }}
-                            />
-                          );
-                        })}
-                      </View>
-                      <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                        <TouchableOpacity
-                          onPress={() => {
-                            setComposerOpen(false);
-                            setDraft("");
-                          }}
-                          hitSlop={8}
-                        >
-                          <Text style={{ color: colors.textSecondary, fontSize: 13 }}>Cancel</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity
-                          disabled={!draft.trim() || create.isPending}
-                          onPress={() => create.mutate()}
-                          activeOpacity={0.75}
-                          style={[
-                            styles.addButton,
-                            { backgroundColor: colors.accent, opacity: draft.trim() ? 1 : 0.45 },
-                          ]}
-                        >
-                          <Text style={{ color: colors.surface0, fontWeight: "600", fontSize: 13 }}>
-                            Save
-                          </Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  </View>
+                  <QuickNoteComposer
+                    inputRef={composerRef}
+                    archived={showArchived}
+                    isNarrow={isNarrow}
+                    onCancel={() => setComposerOpen(false)}
+                    onCreated={() => {
+                      animateListChange();
+                      setComposerOpen(false);
+                      invalidate();
+                    }}
+                  />
                 )}
 
                 <View style={styles.libraryRow}>
@@ -800,6 +709,125 @@ export default function QuickNotesScreen({ navigation }: any) {
   );
 }
 
+function QuickNoteComposer({
+  inputRef,
+  archived,
+  isNarrow,
+  onCancel,
+  onCreated,
+}: {
+  inputRef: React.RefObject<TextInput | null>;
+  archived: boolean;
+  isNarrow: boolean;
+  onCancel: () => void;
+  onCreated: () => void;
+}) {
+  const { colors } = useTheme();
+  const [draft, setDraft] = useState("");
+  const [draftColor, setDraftColor] = useState("yellow");
+
+  const create = useMutation({
+    mutationFn: () =>
+      createQuickNote({
+        content: draft.trim(),
+        color: draftColor,
+        kind: "note",
+        archived,
+      }),
+    onSuccess: () => {
+      setDraft("");
+      setDraftColor("yellow");
+      onCreated();
+    },
+    onError: (err: any) => {
+      Alert.alert("Couldn't add note", err?.response?.data?.error ?? "Try again.");
+    },
+  });
+
+  return (
+    <View
+      style={[
+        styles.composer,
+        {
+          backgroundColor: draftColor !== "gray" ? noteTint(colors, draftColor) : colors.surface1,
+          borderColor: colors.border,
+          borderLeftColor: ACCENT_BAR[draftColor] || colors.accent,
+          marginTop: 10,
+        },
+      ]}
+    >
+      <TextInput
+        ref={inputRef}
+        style={{
+          color: colors.textPrimary,
+          fontSize: 16,
+          minHeight: 88,
+          maxHeight: 240,
+          textAlign: "left",
+          lineHeight: 24,
+        }}
+        placeholder="What's on your mind?"
+        placeholderTextColor={colors.textSecondary}
+        multiline
+        scrollEnabled
+        textAlignVertical="top"
+        value={draft}
+        onChangeText={setDraft}
+      />
+      <View style={styles.composerRow}>
+        <View style={[styles.dots, isNarrow && { gap: 8 }]}>
+          {NOTE_COLOR_KEYS.map((color) => {
+            const isSelected = draftColor === color;
+            const size = isNarrow ? 18 : 22;
+            return (
+              <TouchableOpacity
+                key={color}
+                onPress={() => setDraftColor(color)}
+                activeOpacity={0.7}
+                hitSlop={6}
+                style={{
+                  height: size,
+                  width: size,
+                  borderRadius: size / 2,
+                  backgroundColor: DOT_COLORS[color],
+                  opacity: isSelected ? 1 : 0.35,
+                  transform: [{ scale: isSelected ? 1.15 : 1 }],
+                  borderWidth: isSelected ? 2 : 0,
+                  borderColor: colors.textPrimary,
+                }}
+              />
+            );
+          })}
+        </View>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <TouchableOpacity
+            onPress={() => {
+              setDraft("");
+              onCancel();
+            }}
+            hitSlop={8}
+          >
+            <Text style={{ color: colors.textSecondary, fontSize: 13 }}>Cancel</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            disabled={!draft.trim() || create.isPending}
+            onPress={() => create.mutate()}
+            activeOpacity={0.75}
+            style={[
+              styles.addButton,
+              { backgroundColor: colors.accent, opacity: draft.trim() ? 1 : 0.45 },
+            ]}
+          >
+            <Text style={{ color: colors.surface0, fontWeight: "600", fontSize: 13 }}>
+              Save
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 function NoteCard({
   note,
   width,
@@ -831,9 +859,14 @@ function NoteCard({
   const previewItems = items.slice(0, 5);
   const bar = ACCENT_BAR[note.color] ?? colors.border;
   const tint = note.color !== "gray" ? noteTint(colors, note.color) : colors.surface1;
-  const cardScale = useRef(new Animated.Value(1)).current;
+  const cardScale = useRef(new Animated.Value(selected || dragging ? 0.98 : 1)).current;
+  const didMount = useRef(false);
 
   useEffect(() => {
+    if (!didMount.current) {
+      didMount.current = true;
+      return;
+    }
     Animated.spring(cardScale, {
       toValue: selected || dragging ? 0.98 : 1,
       useNativeDriver: true,
@@ -947,24 +980,6 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     borderWidth: StyleSheet.hairlineWidth,
     marginBottom: 6,
-  },
-  quickRow: { flexDirection: "row", gap: 10, marginBottom: 12 },
-  quickChip: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingVertical: 12,
-    paddingHorizontal: 12,
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  quickIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    alignItems: "center",
-    justifyContent: "center",
   },
   libraryRow: {
     flexDirection: "row",

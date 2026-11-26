@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Bell, BellOff, KeyRound, Moon, Pencil, RotateCcw, Sun } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "../theme/ThemeProvider";
 import { useFont } from "../theme/FontProvider";
 import {
@@ -18,6 +18,7 @@ import { disconnectSocket } from "../lib/socket";
 import {
   fetchAuthSessions,
   fetchHealth,
+  fetchTasks,
   logoutAuthSession,
   revokeAuthSession,
   revokeOtherAuthSessions,
@@ -31,7 +32,7 @@ import {
   APP_VERSION,
 } from "../lib/appInfo";
 import { FONT_OPTIONS } from "../lib/fonts";
-import { remindersPref, setRemindersEnabled } from "../lib/notify";
+import { notifyDueTasks, remindersPref, setRemindersEnabled } from "../lib/notify";
 import {
   KEYBIND_DEFS,
   comboFromEvent,
@@ -48,6 +49,7 @@ import { useNavigate } from "react-router-dom";
 export default function Settings() {
   const { theme, toggle } = useTheme();
   const { font, setFont } = useFont();
+  const queryClient = useQueryClient();
   const user = useAuthStore((s) => s.user);
   const logout = useAuthStore((s) => s.logout);
   const clearUnlocks = useUnlockStore((s) => s.clearAll);
@@ -115,6 +117,11 @@ export default function Settings() {
     setReminders(effective);
     if (next && !effective) {
       setReminderError("Notifications are blocked for this site — allow them in your browser settings.");
+    } else if (effective) {
+      const cached =
+        queryClient.getQueryData<Awaited<ReturnType<typeof fetchTasks>>>(["tasks"]) ??
+        (await fetchTasks().catch(() => []));
+      if (cached.length) notifyDueTasks(cached);
     }
   }
 

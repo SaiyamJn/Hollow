@@ -494,6 +494,15 @@ function PageEditorInner({ route, navigation }: any) {
     });
   }, [navigation, saveState, colors, focus]);
 
+  const mediaSegments = useMemo(() => {
+    try {
+      const all = extractPageSegments(page?.content ?? "");
+      return (all || []).filter((s) => s && s.type !== "text");
+    } catch {
+      return [];
+    }
+  }, [page?.content]);
+
   const status = (error as any)?.response?.status;
   if (status === 423 || status === 401) {
     return (
@@ -589,15 +598,6 @@ function PageEditorInner({ route, navigation }: any) {
   }
 
   const showTemplates = !templatesDismissed && !page?.content && (text?.trim() ?? "") === "";
-
-  const mediaSegments = useMemo(() => {
-    try {
-      const all = extractPageSegments(page?.content ?? "");
-      return (all || []).filter((s) => s && s.type !== "text");
-    } catch {
-      return [];
-    }
-  }, [page?.content]);
 
   return (
     <KeyboardSafe disableAndroidPadding style={{ flex: 1, backgroundColor: colors.surface0 }}>
