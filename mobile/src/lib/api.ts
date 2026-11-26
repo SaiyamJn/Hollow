@@ -150,6 +150,7 @@ export const SESSION_ENDED = new Set([
 
 api.interceptors.request.use((config) => {
   if (authToken) config.headers.Authorization = `Bearer ${authToken}`;
+  config.headers["X-Timezone-Offset"] = String(-new Date().getTimezoneOffset());
   return config;
 });
 
@@ -519,6 +520,23 @@ export async function createTask(input: {
   return data;
 }
 
+export type TaskMutationResult = Task & {
+  spawnedTask?: Task | null;
+  rolledBackTaskId?: string | null;
+};
+
+const taskMutationQueue = new Map<string, Promise<unknown>>();
+
+function enqueueTaskMutation<T>(id: string, work: () => Promise<T>): Promise<T> {
+  const prev = taskMutationQueue.get(id) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(work);
+  taskMutationQueue.set(id, next);
+  next.finally(() => {
+    if (taskMutationQueue.get(id) === next) taskMutationQueue.delete(id);
+  });
+  return next;
+}
+
 export async function updateTask(
   id: string,
   patch: {
@@ -536,12 +554,14 @@ export async function updateTask(
     repeatUntil?: string | null;
     repeatCount?: number | null;
   }
-) {
-  const { data } = await api.patch<Task>(`/tasks/${id}`, patch);
-  if (patch.done) {
-    void import("./notifications").then((m) => m.dismissTaskNotifications(id)).catch(() => undefined);
-  }
-  return data;
+): Promise<TaskMutationResult> {
+  return enqueueTaskMutation(id, async () => {
+    const { data } = await api.patch<TaskMutationResult>(`/tasks/${id}`, patch);
+    if (patch.done) {
+      void import("./notifications").then((m) => m.dismissTaskNotifications(id)).catch(() => undefined);
+    }
+    return data;
+  });
 }
 
 /** Soft-delete into the recycle bin (kept 7 days). */

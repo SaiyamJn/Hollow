@@ -14,6 +14,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { createTask, createQuickNote, deleteTask, fetchTasks, updateTask, fetchTaskClasses, updateTaskClassesOrder, renameTaskClass, deleteTaskClass } from "../lib/api";
+import { optimisticTaskUpdate, reconcileTaskMutation } from "../lib/taskCache";
 import { dismissTaskNotifications } from "../lib/notifications";
 import { animateTaskComplete } from "../lib/motion";
 import type { Task } from "../lib/types";
@@ -222,26 +223,18 @@ export default function TasksScreen() {
       };
     }) => updateTask(id, patch),
     onMutate: async ({ id, patch }) => {
+      if (id.startsWith("__pending__")) return { prev: undefined };
       if (patch.done) {
         void dismissTaskNotifications(id);
         animateTaskComplete();
       }
       await queryClient.cancelQueries({ queryKey: ["tasks"] });
       const prev = queryClient.getQueryData<Task[]>(["tasks"]);
-      if (patch.done !== undefined || patch.starred !== undefined || patch.focus !== undefined) {
-        queryClient.setQueryData<Task[]>(["tasks"], (old) =>
-          (old ?? []).map((t) => {
-            if (t.id !== id) {
-              return {
-                ...t,
-                subtasks: t.subtasks?.map((s) => (s.id === id ? { ...s, ...patch } : s)),
-              };
-            }
-            return { ...t, ...patch };
-          })
-        );
-      }
+      queryClient.setQueryData<Task[]>(["tasks"], (old) => optimisticTaskUpdate(old, id, patch));
       return { prev };
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData<Task[]>(["tasks"], (old) => reconcileTaskMutation(old, data));
     },
     onError: (_e, _v, ctx) => {
       if (ctx?.prev) queryClient.setQueryData(["tasks"], ctx.prev);
@@ -270,7 +263,8 @@ export default function TasksScreen() {
         repeatCount?: number | null;
       };
     }) => updateTask(id, patch),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      queryClient.setQueryData<Task[]>(["tasks"], (old) => reconcileTaskMutation(old, data));
       invalidate();
       setEditing(null);
     },

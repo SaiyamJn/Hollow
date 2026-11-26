@@ -26,6 +26,7 @@ import {
 } from "../lib/api";
 import type { RecentPage, Task } from "../lib/types";
 import { dismissTaskNotifications } from "../lib/notifications";
+import { optimisticTaskUpdate, reconcileTaskMutation } from "../lib/taskCache";
 import { useTheme } from "../contexts/theme";
 import { useAuth } from "../contexts/auth";
 import { useUnlock } from "../contexts/unlock";
@@ -163,14 +164,18 @@ export default function HomeScreen({ navigation }: any) {
   const toggleTask = useMutation({
     mutationFn: (id: string) => updateTask(id, { done: true }),
     onMutate: async (id) => {
+      if (id.startsWith("__pending__")) return { prev: undefined };
       void dismissTaskNotifications(id);
       await queryClient.cancelQueries({ queryKey: ["tasks"] });
       const prev = queryClient.getQueryData<Task[]>(["tasks"]);
-      // Optimistic: mark done so the row can animate out without a flicker/reappear.
+      // Optimistic: mark done and project next repeat occurrence cleanly.
       queryClient.setQueryData<Task[]>(["tasks"], (old) =>
-        (old ?? []).map((t) => (t.id === id ? { ...t, done: true } : t))
+        optimisticTaskUpdate(old, id, { done: true })
       );
       return { prev };
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData<Task[]>(["tasks"], (old) => reconcileTaskMutation(old, data));
     },
     onError: (_err, _id, ctx) => {
       if (ctx?.prev) queryClient.setQueryData(["tasks"], ctx.prev);

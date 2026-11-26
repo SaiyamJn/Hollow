@@ -178,6 +178,8 @@ model Task {
   repeatUntil  DateTime?
   /// Remaining occurrences (incl. current) when repeatEnd = after
   repeatCount  Int?
+  /// Next occurrence task created when this recurring task was completed
+  spawnedTaskId String?
   owner        User      @relation(fields: [ownerId], references: [id])
   ownerId      String
   parentTask   Task?     @relation("SubTasks", fields: [parentTaskId], references: [id])

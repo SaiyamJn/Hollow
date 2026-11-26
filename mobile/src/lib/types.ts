@@ -111,6 +111,7 @@ export interface Task {
   repeatUntil?: string | null;
   /** Remaining occurrences (incl. current) when end = after */
   repeatCount?: number | null;
+  spawnedTaskId?: string | null;
   parentTaskId: string | null;
   subtasks?: Task[];
   deletedAt?: string | null;

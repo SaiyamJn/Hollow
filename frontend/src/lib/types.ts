@@ -116,6 +116,7 @@ export interface Task {
   repeatEnd?: "never" | "on" | "after" | null;
   repeatUntil?: string | null;
   repeatCount?: number | null;
+  spawnedTaskId?: string | null;
   parentTaskId: string | null;
   subtasks?: Task[];
   deletedAt?: string | null;

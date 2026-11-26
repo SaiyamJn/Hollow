@@ -1,7 +1,7 @@
 {
   "name": "hollow-frontend",
   "private": true,
-  "version": "1.4.10",
+  "version": "1.4.12",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",

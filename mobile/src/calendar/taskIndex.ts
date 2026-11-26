@@ -45,15 +45,25 @@ export function datedTasks(tasks: Task[] | undefined): CalendarTask[] {
   return out;
 }
 
+function seriesKey(t: CalendarTask): string {
+  return `${t.parentTaskId ?? ""}|${t.title.trim().toLowerCase()}|${t.repeatRule ?? ""}`;
+}
+
 export function expandForRange(
   items: CalendarTask[],
   rangeStart: Date,
   rangeEnd: Date,
-  maxPerTask = 120
+  maxPerTask = 420
 ): CalendarTask[] {
   const start = startOfDay(rangeStart);
   const end = startOfDay(rangeEnd);
   const out: CalendarTask[] = [];
+  const activeRealDays = new Set<string>();
+  for (const t of items) {
+    if (!t.done && t.repeatRule) {
+      activeRealDays.add(`${seriesKey(t)}::${dayKey(t.due)}`);
+    }
+  }
 
   for (const t of items) {
     const dueDay = startOfDay(t.due);
@@ -71,17 +81,20 @@ export function expandForRange(
 
     let cursor = nextDueAt(dueDay, t.repeatRule, days, interval, dueDay);
     let n = 0;
+    const keyPrefix = seriesKey(t);
     // occurrenceIndex 1 = first projected after the live due
     while (cursor <= end && n < maxPerTask) {
+      const inBounds = withinRepeatBounds(cursor, {
+        end: endMode,
+        until,
+        count,
+        occurrenceIndex: n + 1,
+      });
       if (
         cursor >= start &&
         cursor.getTime() !== dueDay.getTime() &&
-        withinRepeatBounds(cursor, {
-          end: endMode,
-          until,
-          count,
-          occurrenceIndex: n + 1,
-        })
+        inBounds &&
+        !activeRealDays.has(`${keyPrefix}::${dayKey(cursor)}`)
       ) {
         out.push({
           ...t,
@@ -92,16 +105,7 @@ export function expandForRange(
           done: false,
         });
       }
-      if (
-        !withinRepeatBounds(cursor, {
-          end: endMode,
-          until,
-          count,
-          occurrenceIndex: n + 1,
-        })
-      ) {
-        break;
-      }
+      if (!inBounds) break;
       cursor = nextDueAt(cursor, t.repeatRule, days, interval, dueDay);
       n += 1;
     }

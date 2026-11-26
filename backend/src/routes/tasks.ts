@@ -5,10 +5,12 @@ import { requireAuth, AuthedRequest } from "../middleware/auth";
 import { sealAtRest, unsealAtRest } from "../lib/encryption";
 import {
   clampInterval,
+  clampTzOffsetMinutes,
   nextFutureDueAt,
   normalizeRepeatEnd,
   parseRepeatDays,
   serializeRepeatDays,
+  wallDayKey,
   withinRepeatBounds,
   type RepeatEnd,
   type RepeatRule,
@@ -399,11 +401,18 @@ router.post("/", async (req: AuthedRequest, res) => {
   res.status(201).json(pub);
 });
 
+function readTzOffsetMinutes(req: AuthedRequest): number {
+  const raw = req.headers["x-timezone-offset"];
+  const val = Array.isArray(raw) ? raw[0] : raw;
+  if (val == null) return 0;
+  const parsed = Number(val);
+  return Number.isFinite(parsed) ? clampTzOffsetMinutes(parsed) : 0;
+}
+
 router.patch("/:id", async (req: AuthedRequest, res) => {
   const parsed = patchSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
-  const task = await prisma.task.findUnique({ where: { id: req.params.id } });
-  if (!task || task.ownerId !== req.userId || task.deletedAt) return res.status(404).json({ error: "Not found" });
+  const tzOffsetMinutes = readTzOffsetMinutes(req);
 
   const {
     title,
@@ -421,75 +430,93 @@ router.patch("/:id", async (req: AuthedRequest, res) => {
     repeatCount,
   } = parsed.data;
 
-  const nextDue = dueAt === undefined ? undefined : dueAt === null ? null : new Date(dueAt);
-  const effectiveDue = nextDue !== undefined ? nextDue : task.dueAt;
+  const result = await prisma.$transaction(async (tx) => {
+    const task = await tx.task.findUnique({ where: { id: req.params.id } });
+    if (!task || task.ownerId !== req.userId || task.deletedAt) return null;
 
-  let nextRule =
-    repeatRule === undefined ? undefined : repeatRule === null || !effectiveDue ? null : repeatRule;
-  if (nextDue === null) nextRule = null;
+    const nextDue = dueAt === undefined ? undefined : dueAt === null ? null : new Date(dueAt);
+    const effectiveDue = nextDue !== undefined ? nextDue : task.dueAt;
 
-  const ruleForDays = (nextRule !== undefined ? nextRule : task.repeatRule) as RepeatRule | null;
-  let nextDays: string | null | undefined = undefined;
-  if (repeatDays !== undefined || nextRule !== undefined || nextDue === null) {
-    if (!ruleForDays || ruleForDays !== "weekly" || nextDue === null) nextDays = null;
-    else if (repeatDays !== undefined) nextDays = normalizeDays(ruleForDays, repeatDays);
-    else if (nextRule !== undefined && nextRule !== "weekly") nextDays = null;
-  }
+    let nextRule =
+      repeatRule === undefined ? undefined : repeatRule === null || !effectiveDue ? null : repeatRule;
+    if (nextDue === null) nextRule = null;
 
-  const intervalTouched =
-    repeatInterval !== undefined || nextRule !== undefined || nextDue === null;
-  const endTouched =
-    repeatEnd !== undefined ||
-    repeatUntil !== undefined ||
-    repeatCount !== undefined ||
-    nextRule !== undefined ||
-    nextDue === null;
+    const ruleForDays = (nextRule !== undefined ? nextRule : task.repeatRule) as RepeatRule | null;
+    let nextDays: string | null | undefined = undefined;
+    if (repeatDays !== undefined || nextRule !== undefined || nextDue === null) {
+      if (!ruleForDays || ruleForDays !== "weekly" || nextDue === null) nextDays = null;
+      else if (repeatDays !== undefined) nextDays = normalizeDays(ruleForDays, repeatDays);
+      else if (nextRule !== undefined && nextRule !== "weekly") nextDays = null;
+    }
 
-  let nextInterval: number | undefined = undefined;
-  if (intervalTouched) {
-    nextInterval = !ruleForDays || nextDue === null ? 1 : clampInterval(repeatInterval ?? task.repeatInterval ?? 1);
-  }
+    const intervalTouched =
+      repeatInterval !== undefined || nextRule !== undefined || nextDue === null;
+    const endTouched =
+      repeatEnd !== undefined ||
+      repeatUntil !== undefined ||
+      repeatCount !== undefined ||
+      nextRule !== undefined ||
+      nextDue === null;
 
-  let nextEndFields:
-    | { repeatEnd: string | null; repeatUntil: Date | null; repeatCount: number | null }
-    | undefined;
-  if (endTouched) {
-    const endIn =
-      repeatEnd !== undefined
-        ? repeatEnd
-        : task.repeatEnd
-          ? normalizeRepeatEnd(task.repeatEnd)
-          : "never";
-    const untilIn =
-      repeatUntil !== undefined
-        ? repeatUntil
-          ? new Date(repeatUntil)
-          : null
-        : task.repeatUntil;
-    const countIn = repeatCount !== undefined ? repeatCount : task.repeatCount;
-    nextEndFields = normalizeEndFields(ruleForDays, endIn, untilIn, countIn);
-  }
+    let nextInterval: number | undefined = undefined;
+    if (intervalTouched) {
+      nextInterval = !ruleForDays || nextDue === null ? 1 : clampInterval(repeatInterval ?? task.repeatInterval ?? 1);
+    }
 
-  const markingDone = done === true && !task.done;
-  const ruleForSpawn = ruleForDays;
-  const dueForSpawn = effectiveDue;
-  const daysForSpawn =
-    nextDays !== undefined ? parseRepeatDays(nextDays) : parseRepeatDays(task.repeatDays);
-  const intervalForSpawn = nextInterval ?? clampInterval(task.repeatInterval ?? 1);
-  const endForSpawn = normalizeRepeatEnd(
-    (nextEndFields?.repeatEnd ?? task.repeatEnd) as string | null
-  );
-  const untilForSpawn = nextEndFields ? nextEndFields.repeatUntil : task.repeatUntil;
-  const countForSpawn = nextEndFields ? nextEndFields.repeatCount : task.repeatCount;
+    let nextEndFields:
+      | { repeatEnd: string | null; repeatUntil: Date | null; repeatCount: number | null }
+      | undefined;
+    if (endTouched) {
+      const endIn =
+        repeatEnd !== undefined
+          ? repeatEnd
+          : task.repeatEnd
+            ? normalizeRepeatEnd(task.repeatEnd)
+            : "never";
+      const untilIn =
+        repeatUntil !== undefined
+          ? repeatUntil
+            ? new Date(repeatUntil)
+            : null
+          : task.repeatUntil;
+      const countIn = repeatCount !== undefined ? repeatCount : task.repeatCount;
+      nextEndFields = normalizeEndFields(ruleForDays, endIn, untilIn, countIn);
+    }
 
-  const updated = await prisma.$transaction(async (tx) => {
-    const row = await tx.task.update({
+    // Atomic done-state claim prevents concurrent double-clicks from spawning duplicate next occurrences.
+    let transitionedToDone = false;
+    let transitionedToUndone = false;
+    if (done === true) {
+      const claimed = await tx.task.updateMany({
+        where: { id: task.id, ownerId: req.userId!, deletedAt: null, done: false },
+        data: { done: true, completedAt: new Date() },
+      });
+      transitionedToDone = claimed.count === 1;
+    } else if (done === false) {
+      const released = await tx.task.updateMany({
+        where: { id: task.id, ownerId: req.userId!, deletedAt: null, done: true },
+        data: { done: false, completedAt: null },
+      });
+      transitionedToUndone = released.count === 1;
+    }
+
+    const ruleForSpawn = ruleForDays;
+    const dueForSpawn = effectiveDue;
+    const daysForSpawn =
+      nextDays !== undefined ? parseRepeatDays(nextDays) : parseRepeatDays(task.repeatDays);
+    const intervalForSpawn = nextInterval ?? clampInterval(task.repeatInterval ?? 1);
+    const endForSpawn = normalizeRepeatEnd(
+      (nextEndFields?.repeatEnd ?? task.repeatEnd) as string | null
+    );
+    const untilForSpawn = nextEndFields ? nextEndFields.repeatUntil : task.repeatUntil;
+    const countForSpawn = nextEndFields ? nextEndFields.repeatCount : task.repeatCount;
+
+    let row = await tx.task.update({
       where: { id: task.id },
       data: {
         ...(title !== undefined ? { title: sealAtRest(title) } : {}),
         ...(description !== undefined ? { description: sealAtRest(description) } : {}),
         ...(group !== undefined ? { group: (group ?? "").trim() } : {}),
-        ...(done !== undefined ? { done, completedAt: done ? new Date() : null } : {}),
         ...(starred !== undefined ? { starred } : {}),
         ...(focus !== undefined ? { focus: normalizeFocus(focus) } : {}),
         ...(nextDue !== undefined ? { dueAt: nextDue } : {}),
@@ -507,57 +534,181 @@ router.patch("/:id", async (req: AuthedRequest, res) => {
       include: { subtasks: { where: { deletedAt: null }, orderBy: { createdAt: "asc" } } },
     });
 
-    if (markingDone && ruleForSpawn && dueForSpawn) {
-      // Skip past occurrences so an overdue complete doesn't spawn another past due.
-      const next = nextFutureDueAt(
-        dueForSpawn,
-        ruleForSpawn,
-        daysForSpawn,
-        intervalForSpawn,
-        dueForSpawn
-      );
-      const remaining =
-        endForSpawn === "after" && countForSpawn != null ? countForSpawn - 1 : countForSpawn;
-      const ok = withinRepeatBounds(next, {
-        end: endForSpawn,
-        until: untilForSpawn,
-        count: endForSpawn === "after" ? (countForSpawn ?? 0) : null,
-        occurrenceIndex: 1, // next is the first *new* occurrence after current
-      });
-      // For "after": spawn only if remaining >= 1
-      const afterOk = endForSpawn !== "after" || (remaining != null && remaining >= 1);
-      if (ok && afterOk) {
-        await tx.task.create({
-          data: {
-            title: task.title,
-            description: task.description,
-            group: task.group,
-            starred: task.starred,
-            focus: normalizeFocus(task.focus),
-            dueAt: next,
-            repeatRule: ruleForSpawn,
-            repeatDays: ruleForSpawn === "weekly" ? serializeRepeatDays(daysForSpawn) : null,
-            repeatInterval: intervalForSpawn,
-            repeatEnd: endForSpawn,
-            repeatUntil: endForSpawn === "on" ? untilForSpawn : null,
-            repeatCount: endForSpawn === "after" ? remaining : null,
-            ownerId: task.ownerId,
+    let spawnedRow: (typeof row) | null = null;
+    let rolledBackTaskId: string | null = null;
+
+    if (transitionedToDone && ruleForSpawn && dueForSpawn) {
+      // Check existing linked occurrence first so we never replicate a second chain.
+      const existingLinked = task.spawnedTaskId
+        ? await tx.task.findFirst({
+            where: { id: task.spawnedTaskId, ownerId: req.userId!, deletedAt: null },
+          })
+        : null;
+
+      if (!existingLinked) {
+        const next = nextFutureDueAt(
+          dueForSpawn,
+          ruleForSpawn,
+          daysForSpawn,
+          intervalForSpawn,
+          dueForSpawn,
+          new Date(),
+          tzOffsetMinutes
+        );
+        const remaining =
+          endForSpawn === "after" && countForSpawn != null ? countForSpawn - 1 : countForSpawn;
+        const ok = withinRepeatBounds(next, {
+          end: endForSpawn,
+          until: untilForSpawn,
+          count: endForSpawn === "after" ? (countForSpawn ?? 0) : null,
+          occurrenceIndex: 1,
+          tzOffsetMinutes,
+        });
+        const afterOk = endForSpawn !== "after" || (remaining != null && remaining >= 1);
+
+        if (ok && afterOk) {
+          const nextKey = wallDayKey(next, tzOffsetMinutes);
+          const rowPlainTitle = unsealAtRest(row.title);
+          const candidates = await tx.task.findMany({
+            where: {
+              ownerId: req.userId!,
+              parentTaskId: row.parentTaskId,
+              deletedAt: null,
+              done: false,
+              repeatRule: ruleForSpawn,
+              dueAt: { not: null },
+              id: { not: row.id },
+            },
+          });
+          const existingSameDay = candidates.find(
+            (c) =>
+              c.dueAt &&
+              wallDayKey(c.dueAt, tzOffsetMinutes) === nextKey &&
+              unsealAtRest(c.title) === rowPlainTitle
+          );
+
+          if (existingSameDay) {
+            row = await tx.task.update({
+              where: { id: row.id },
+              data: { spawnedTaskId: existingSameDay.id },
+              include: { subtasks: { where: { deletedAt: null }, orderBy: { createdAt: "asc" } } },
+            });
+          } else {
+            spawnedRow = await tx.task.create({
+              data: {
+                title: row.title,
+                description: row.description,
+                group: row.group,
+                starred: row.starred,
+                focus: normalizeFocus(row.focus),
+                dueAt: next,
+                repeatRule: ruleForSpawn,
+                repeatDays: ruleForSpawn === "weekly" ? serializeRepeatDays(daysForSpawn) : null,
+                repeatInterval: intervalForSpawn,
+                repeatEnd: endForSpawn,
+                repeatUntil: endForSpawn === "on" ? untilForSpawn : null,
+                repeatCount: endForSpawn === "after" ? remaining : null,
+                ownerId: row.ownerId,
+                parentTaskId: row.parentTaskId,
+                done: false,
+              },
+              include: { subtasks: { where: { deletedAt: null }, orderBy: { createdAt: "asc" } } },
+            });
+            row = await tx.task.update({
+              where: { id: row.id },
+              data: { spawnedTaskId: spawnedRow.id },
+              include: { subtasks: { where: { deletedAt: null }, orderBy: { createdAt: "asc" } } },
+            });
+          }
+        }
+      }
+    } else if (transitionedToUndone) {
+      let linked = task.spawnedTaskId
+        ? await tx.task.findFirst({
+            where: { id: task.spawnedTaskId, ownerId: req.userId!, deletedAt: null },
+          })
+        : null;
+
+      // Fallback for tasks completed prior to spawnedTaskId tracking.
+      if (!linked && task.repeatRule && task.dueAt) {
+        const plainTitle = unsealAtRest(task.title);
+        const minCreated = new Date((task.completedAt ?? task.createdAt).getTime() - 10_000);
+        const candidates = await tx.task.findMany({
+          where: {
+            ownerId: req.userId!,
             parentTaskId: task.parentTaskId,
+            deletedAt: null,
             done: false,
+            repeatRule: task.repeatRule,
+            id: { not: task.id },
+            dueAt: { gt: task.dueAt },
+            createdAt: { gte: minCreated },
           },
+          orderBy: { createdAt: "asc" },
+        });
+        linked = candidates.find((c) => unsealAtRest(c.title) === plainTitle) ?? null;
+      }
+
+      if (linked) {
+        if (!linked.done) {
+          await tx.task.deleteMany({ where: { parentTaskId: linked.id } });
+          await tx.task.delete({ where: { id: linked.id } });
+          rolledBackTaskId = linked.id;
+          row = await tx.task.update({
+            where: { id: row.id },
+            data: { spawnedTaskId: null },
+            include: { subtasks: { where: { deletedAt: null }, orderBy: { createdAt: "asc" } } },
+          });
+        } else {
+          // Next occurrence already completed — detach repeat metadata here so unticking history doesn't fork a second series.
+          row = await tx.task.update({
+            where: { id: row.id },
+            data: {
+              spawnedTaskId: null,
+              repeatRule: null,
+              repeatDays: null,
+              repeatInterval: 1,
+              repeatEnd: null,
+              repeatUntil: null,
+              repeatCount: null,
+            },
+            include: { subtasks: { where: { deletedAt: null }, orderBy: { createdAt: "asc" } } },
+          });
+        }
+      } else if (task.spawnedTaskId) {
+        row = await tx.task.update({
+          where: { id: row.id },
+          data: { spawnedTaskId: null },
+          include: { subtasks: { where: { deletedAt: null }, orderBy: { createdAt: "asc" } } },
         });
       }
     }
 
-    return row;
+    return { row, spawnedRow, rolledBackTaskId };
   });
 
-  const pub = publicTask(updated);
+  if (!result) return res.status(404).json({ error: "Not found" });
+
+  const pub = publicTask(result.row);
+  const spawnedPub = result.spawnedRow ? publicTask(result.spawnedRow) : null;
+
   emitToUser(req.userId!, "tasks:changed", { action: "update", task: pub, patch: parsed.data });
+  if (spawnedPub) {
+    emitToUser(req.userId!, "tasks:changed", { action: "create", task: spawnedPub });
+  }
+  if (result.rolledBackTaskId) {
+    emitToUser(req.userId!, "tasks:changed", { action: "delete", taskId: result.rolledBackTaskId });
+    emitToUser(req.userId!, "tasks:done", { taskId: result.rolledBackTaskId, done: true });
+  }
   if (parsed.data.done !== undefined) {
     emitToUser(req.userId!, "tasks:done", { taskId: req.params.id, done: pub.done });
   }
-  res.json(pub);
+
+  res.json({
+    ...pub,
+    ...(spawnedPub ? { spawnedTask: spawnedPub } : {}),
+    ...(result.rolledBackTaskId ? { rolledBackTaskId: result.rolledBackTaskId } : {}),
+  });
 });
 
 router.delete("/:id", async (req: AuthedRequest, res) => {
@@ -568,12 +719,20 @@ router.delete("/:id", async (req: AuthedRequest, res) => {
   // Subtasks are lightweight — remove them for good. Parent tasks go to the bin.
   if (permanent || task.deletedAt || task.parentTaskId) {
     await prisma.$transaction([
+      prisma.task.updateMany({
+        where: { ownerId: req.userId!, spawnedTaskId: task.id },
+        data: { spawnedTaskId: null },
+      }),
       prisma.task.deleteMany({ where: { parentTaskId: task.id } }),
       prisma.task.delete({ where: { id: task.id } }),
     ]);
   } else {
     const now = new Date();
     await prisma.$transaction([
+      prisma.task.updateMany({
+        where: { ownerId: req.userId!, spawnedTaskId: task.id },
+        data: { spawnedTaskId: null },
+      }),
       prisma.task.updateMany({
         where: { parentTaskId: task.id, ownerId: req.userId, deletedAt: null },
         data: { deletedAt: now },

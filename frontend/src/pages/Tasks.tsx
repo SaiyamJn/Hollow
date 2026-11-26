@@ -4,6 +4,7 @@ import { Check, CheckSquare, ChevronDown, ChevronRight, Pencil, Plus, Star, Tras
 import clsx from "clsx";
 import { Link } from "react-router-dom";
 import { createTask, deleteTask, fetchTasks, updateTask, fetchTaskClasses, updateTaskClassesOrder, renameTaskClass, deleteTaskClass } from "../lib/api";
+import { optimisticTaskUpdate, reconcileTaskMutation } from "../lib/taskCache";
 import { dismissTaskNotification, requestReminderPermissionIfNeeded } from "../lib/notify";
 import type { Task } from "../lib/types";
 import { Input } from "../components/ui/input";
@@ -176,24 +177,17 @@ export default function Tasks() {
       };
     }) => updateTask(id, patch),
     onMutate: async ({ id, patch }) => {
+      if (id.startsWith("__pending__")) return { prev: undefined };
       if (patch.done) {
         dismissTaskNotification(id);
       }
       await queryClient.cancelQueries({ queryKey: ["tasks"] });
       const prev = queryClient.getQueryData<Task[]>(["tasks"]);
-      queryClient.setQueryData<Task[]>(["tasks"], (old) =>
-        (old ?? []).map((t) => {
-          if (t.id === id) return { ...t, ...patch };
-          if (t.subtasks?.some((s) => s.id === id)) {
-            return {
-              ...t,
-              subtasks: t.subtasks.map((s) => (s.id === id ? { ...s, ...patch } : s)),
-            };
-          }
-          return t;
-        })
-      );
+      queryClient.setQueryData<Task[]>(["tasks"], (old) => optimisticTaskUpdate(old, id, patch));
       return { prev };
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData<Task[]>(["tasks"], (old) => reconcileTaskMutation(old, data));
     },
     onError: (_e, _v, ctx) => {
       if (ctx?.prev) queryClient.setQueryData(["tasks"], ctx.prev);
@@ -220,7 +214,8 @@ export default function Tasks() {
         repeatCount?: number | null;
       };
     }) => updateTask(id, patch),
-    onSuccess: () => {
+    onSuccess: (data) => {
+      queryClient.setQueryData<Task[]>(["tasks"], (old) => reconcileTaskMutation(old, data));
       invalidate();
       setEditing(null);
     },

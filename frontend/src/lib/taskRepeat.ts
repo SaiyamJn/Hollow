@@ -104,8 +104,13 @@ function startOfDay(d: Date): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate());
 }
 
+function startOfWeekDayNum(d: Date): number {
+  const dayNum = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
+  return dayNum - d.getDay();
+}
+
 function weekIndex(day: Date, anchor: Date): number {
-  return Math.floor((startOfDay(day).getTime() - startOfDay(anchor).getTime()) / (7 * 86400000));
+  return Math.floor((startOfWeekDayNum(day) - startOfWeekDayNum(anchor)) / 7);
 }
 
 function matchesWeekly(day: Date, days: number[] | null, interval: number, anchor: Date): boolean {
@@ -116,9 +121,14 @@ function matchesWeekly(day: Date, days: number[] | null, interval: number, ancho
   return idx >= 0 && idx % interval === 0;
 }
 
-function advanceSimple(from: Date, rule: TaskRepeatRule, interval: number): Date {
+function daysInMonthLocal(year: number, month: number): number {
+  return new Date(year, month + 1, 0).getDate();
+}
+
+function advanceSimple(from: Date, rule: TaskRepeatRule, interval: number, anchor?: Date): Date {
   const next = new Date(from);
   const step = clampInterval(interval);
+  const ref = anchor ?? from;
   switch (rule) {
     case "daily":
       next.setDate(next.getDate() + step);
@@ -127,16 +137,22 @@ function advanceSimple(from: Date, rule: TaskRepeatRule, interval: number): Date
       next.setDate(next.getDate() + 7 * step);
       break;
     case "monthly": {
-      const day = next.getDate();
-      next.setMonth(next.getMonth() + step);
-      if (next.getDate() < day) next.setDate(0);
+      const targetIdx = next.getFullYear() * 12 + next.getMonth() + step;
+      const year = Math.floor(targetIdx / 12);
+      const month = targetIdx % 12;
+      const day = Math.min(ref.getDate(), daysInMonthLocal(year, month));
+      next.setFullYear(year, month, day);
       break;
     }
-    case "yearly":
-      next.setFullYear(next.getFullYear() + step);
+    case "yearly": {
+      const year = next.getFullYear() + step;
+      const month = ref.getMonth();
+      const day = Math.min(ref.getDate(), daysInMonthLocal(year, month));
+      next.setFullYear(year, month, day);
       break;
+    }
   }
-  return startOfDay(next);
+  return next;
 }
 
 export function nextDueAt(
@@ -152,12 +168,28 @@ export function nextDueAt(
   if (rule === "weekly" && days?.length) {
     for (let i = 1; i <= 7 * step + 14; i++) {
       const cand = addDays(from, i);
-      if (matchesWeekly(cand, days, step, anchor)) return startOfDay(cand);
+      if (matchesWeekly(cand, days, step, anchor)) return cand;
     }
-    return advanceSimple(from, "weekly", step);
+    return advanceSimple(from, "weekly", step, anchor);
   }
 
-  return advanceSimple(from, rule, step);
+  return advanceSimple(from, rule, step, anchor);
+}
+
+export function nextFutureDueAt(
+  from: Date,
+  rule: TaskRepeatRule,
+  days?: number[] | null,
+  interval = 1,
+  seriesAnchor?: Date | null,
+  after: Date = new Date()
+): Date {
+  const anchor = seriesAnchor ? new Date(seriesAnchor) : new Date(from);
+  let cursor = nextDueAt(from, rule, days, interval, anchor);
+  for (let n = 0; n < 500 && cursor.getTime() <= after.getTime(); n++) {
+    cursor = nextDueAt(cursor, rule, days, interval, anchor);
+  }
+  return cursor;
 }
 
 export function withinRepeatBounds(

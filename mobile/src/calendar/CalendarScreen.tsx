@@ -14,6 +14,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Feather } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import { createTask, deleteTask, fetchTasks, updateTask, fetchTaskClasses, updateTaskClassesOrder, renameTaskClass, deleteTaskClass } from "../lib/api";
+import { optimisticTaskUpdate, reconcileTaskMutation } from "../lib/taskCache";
 import { dismissTaskNotifications } from "../lib/notifications";
 import type { Task } from "../lib/types";
 import { useTheme } from "../contexts/theme";
@@ -162,39 +163,11 @@ export default function CalendarScreen() {
       };
     }) => updateTask(id, patch),
     onMutate: async ({ id, patch }) => {
+      if (id.startsWith("__pending__")) return { prev: undefined };
       if (patch.done) void dismissTaskNotifications(id);
       await queryClient.cancelQueries({ queryKey: ["tasks"] });
       const prev = queryClient.getQueryData<Task[]>(["tasks"]);
-      queryClient.setQueryData<Task[]>(["tasks"], (old) =>
-        (old ?? []).map((t) => {
-          if (t.id === id) {
-            return {
-              ...t,
-              ...(patch.done !== undefined ? { done: patch.done } : {}),
-              ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt } : {}),
-              ...(patch.focus !== undefined ? { focus: patch.focus } : {}),
-              ...(patch.title !== undefined ? { title: patch.title } : {}),
-            };
-          }
-          if (t.subtasks?.some((s) => s.id === id)) {
-            return {
-              ...t,
-              subtasks: t.subtasks.map((s) =>
-                s.id === id
-                  ? {
-                      ...s,
-                      ...(patch.done !== undefined ? { done: patch.done } : {}),
-                      ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt } : {}),
-                      ...(patch.focus !== undefined ? { focus: patch.focus } : {}),
-                      ...(patch.title !== undefined ? { title: patch.title } : {}),
-                    }
-                  : s
-              ),
-            };
-          }
-          return t;
-        })
-      );
+      queryClient.setQueryData<Task[]>(["tasks"], (old) => optimisticTaskUpdate(old, id, patch));
       return { prev };
     },
     onError: (_e, _v, ctx) => {
@@ -203,7 +176,8 @@ export default function CalendarScreen() {
     onSettled: () => {
       invalidate();
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      queryClient.setQueryData<Task[]>(["tasks"], (old) => reconcileTaskMutation(old, data));
       setEditing(null);
     },
   });
@@ -284,6 +258,7 @@ export default function CalendarScreen() {
   }
 
   function toggleTask(t: CalendarTask) {
+    if (t.id.startsWith("__pending__")) return;
     if (t.virtual) {
       openEdit(t);
       return;
@@ -294,10 +269,12 @@ export default function CalendarScreen() {
   }
 
   function openEdit(task: CalendarTask) {
+    const id = task.sourceId ?? task.id;
+    if (id.startsWith("__pending__")) return;
     // Series anchor dueAt — never rewrite schedule from a virtual occurrence day.
     const seriesDue = task.dueAt ? new Date(task.dueAt) : task.due;
     setEditing({
-      id: task.sourceId ?? task.id,
+      id,
       title: task.title,
       description: task.description ?? "",
       group: task.group ?? "",

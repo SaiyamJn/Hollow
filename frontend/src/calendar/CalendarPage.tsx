@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, MoreHorizontal, Plus, Repeat, Trash2 } from "lucide-react";
 import clsx from "clsx";
 import { createTask, deleteTask, fetchTasks, updateTask, fetchTaskClasses, updateTaskClassesOrder, renameTaskClass, deleteTaskClass } from "../lib/api";
+import { optimisticTaskUpdate, reconcileTaskMutation } from "../lib/taskCache";
 import { dismissTaskNotification, requestReminderPermissionIfNeeded } from "../lib/notify";
 import { Button } from "../components/ui/button";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -180,39 +181,11 @@ export default function CalendarPage() {
       };
     }) => updateTask(id, patch),
     onMutate: async ({ id, patch }) => {
+      if (id.startsWith("__pending__")) return { prev: undefined };
       if (patch.done) dismissTaskNotification(id);
       await queryClient.cancelQueries({ queryKey: ["tasks"] });
       const prev = queryClient.getQueryData<Task[]>(["tasks"]);
-      queryClient.setQueryData<Task[]>(["tasks"], (old) =>
-        (old ?? []).map((t) => {
-          if (t.id === id) {
-            return {
-              ...t,
-              ...(patch.done !== undefined ? { done: patch.done } : {}),
-              ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt } : {}),
-              ...(patch.focus !== undefined ? { focus: patch.focus } : {}),
-              ...(patch.title !== undefined ? { title: patch.title } : {}),
-            };
-          }
-          if (t.subtasks?.some((s) => s.id === id)) {
-            return {
-              ...t,
-              subtasks: t.subtasks.map((s) =>
-                s.id === id
-                  ? {
-                      ...s,
-                      ...(patch.done !== undefined ? { done: patch.done } : {}),
-                      ...(patch.dueAt !== undefined ? { dueAt: patch.dueAt } : {}),
-                      ...(patch.focus !== undefined ? { focus: patch.focus } : {}),
-                      ...(patch.title !== undefined ? { title: patch.title } : {}),
-                    }
-                  : s
-              ),
-            };
-          }
-          return t;
-        })
-      );
+      queryClient.setQueryData<Task[]>(["tasks"], (old) => optimisticTaskUpdate(old, id, patch));
       return { prev };
     },
     onError: (_e, _v, ctx) => {
@@ -221,7 +194,8 @@ export default function CalendarPage() {
     onSettled: () => {
       invalidate();
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      queryClient.setQueryData<Task[]>(["tasks"], (old) => reconcileTaskMutation(old, data));
       setEditing(null);
     },
   });
@@ -317,7 +291,7 @@ export default function CalendarPage() {
   }
 
   function onDragStart(e: React.DragEvent, task: CalendarTask) {
-    if (task.virtual) {
+    if (task.virtual || task.id.startsWith("__pending__")) {
       e.preventDefault();
       return;
     }
@@ -331,7 +305,7 @@ export default function CalendarPage() {
     setDropKey(null);
     const id = e.dataTransfer.getData("text/task-id");
     const dueAt = e.dataTransfer.getData("text/due-at");
-    if (!id || !dueAt || id.includes("__")) return;
+    if (!id || !dueAt || id.includes("__") || id.startsWith("__pending__")) return;
     const next = moveDueToDate(dueAt, day);
     if (next === dueAt) return;
     update.mutate({ id, patch: { dueAt: next } });
@@ -339,9 +313,11 @@ export default function CalendarPage() {
   }
 
   function beginEdit(t: CalendarTask) {
+    const id = t.sourceId ?? t.id;
+    if (id.startsWith("__pending__")) return;
     const seriesDue = t.dueAt ? new Date(t.dueAt) : t.due;
     setEditing({
-      id: t.sourceId ?? t.id,
+      id,
       title: t.title,
       description: t.description ?? "",
       group: t.group ?? "",
@@ -357,6 +333,7 @@ export default function CalendarPage() {
   }
 
   function toggleTask(t: CalendarTask) {
+    if (t.id.startsWith("__pending__")) return;
     if (t.virtual) {
       beginEdit(t);
       return;
