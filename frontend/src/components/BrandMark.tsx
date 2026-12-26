@@ -1,20 +1,16 @@
 import clsx from "clsx";
 
-type Size = "sm" | "md" | "lg" | "xl";
+type Size = "sm" | "md";
 
 const SIZE_PX: Record<Size, number> = {
   sm: 22,
-  md: 28,
-  lg: 40,
-  xl: 56,
+  md: 32,
 };
 
 // Squircle-ish radius so the mark reads like a modern app icon.
 const RADIUS: Record<Size, string> = {
   sm: "rounded-[7px]",
-  md: "rounded-[9px]",
-  lg: "rounded-[12px]",
-  xl: "rounded-[16px]",
+  md: "rounded-[10px]",
 };
 
 interface BrandMarkProps {
@@ -22,7 +18,6 @@ interface BrandMarkProps {
   /** Show the “Hollow” wordmark beside the mark */
   wordmark?: boolean;
   className?: string;
-  wordmarkClassName?: string;
 }
 
 /** Hollow logo mark — uses /hollow-logo.png from public/. */
@@ -30,7 +25,6 @@ export function BrandMark({
   size = "md",
   wordmark = false,
   className,
-  wordmarkClassName,
 }: BrandMarkProps) {
   const px = SIZE_PX[size];
   return (
@@ -52,11 +46,7 @@ export function BrandMark({
         <span
           className={clsx(
             "font-medium tracking-tight text-primary truncate",
-            size === "sm" && "text-sm",
-            size === "md" && "text-sm",
-            size === "lg" && "text-lg",
-            size === "xl" && "text-xl",
-            wordmarkClassName
+            size === "sm" ? "text-sm" : "text-base"
           )}
         >
           Hollow

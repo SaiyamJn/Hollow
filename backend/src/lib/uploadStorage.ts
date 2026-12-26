@@ -2,17 +2,17 @@ import fs from "fs/promises";
 import path from "path";
 import { randomUUID } from "crypto";
 
-export const UPLOAD_DIR = process.env.UPLOAD_DIR ?? path.join(process.cwd(), "uploads");
+const UPLOAD_DIR = process.env.UPLOAD_DIR ?? path.join(process.cwd(), "uploads");
 
-export async function ensureUploadDir() {
+async function ensureUploadDir() {
   await fs.mkdir(UPLOAD_DIR, { recursive: true });
 }
 
-export function storageKeyFor(pageId: string, uploadId: string) {
+function storageKeyFor(pageId: string, uploadId: string) {
   return path.join(pageId, uploadId);
 }
 
-export function absolutePath(storageKey: string) {
+function absolutePath(storageKey: string) {
   return path.join(UPLOAD_DIR, storageKey);
 }
 

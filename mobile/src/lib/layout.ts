@@ -3,7 +3,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 /** Floating tab pill metrics — keep in sync with HollowTabBar. */
 export const TAB_BAR_HEIGHT = 46;
-export const TAB_BAR_LIFT = 12;
+const TAB_BAR_LIFT = 12;
 export const FAB_SIZE = 52;
 
 export function useLayout() {

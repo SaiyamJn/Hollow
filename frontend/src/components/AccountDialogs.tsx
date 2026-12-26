@@ -106,8 +106,8 @@ export function EditProfileDialog({ open, onOpenChange, onSaved }: DialogProps) 
             <span className="text-xs text-secondary">Email</span>
             <Input className="mt-1" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
           </label>
-          <p className="text-xs text-secondary text-center">Other devices will be signed out.</p>
-          {error && <p className="text-sm text-danger text-center">{error}</p>}
+          <p className="text-xs text-secondary">Other devices will be signed out.</p>
+          {error && <p className="text-sm text-danger">{error}</p>}
           <Button type="submit" variant="accent" className="w-full" disabled={busy}>
             {busy ? "Saving…" : "Save profile"}
           </Button>
@@ -198,8 +198,8 @@ export function ChangePasswordDialog({ open, onOpenChange, onSaved }: DialogProp
               required
             />
           </label>
-          <p className="text-xs text-secondary text-center">Other devices will be signed out.</p>
-          {error && <p className="text-sm text-danger text-center">{error}</p>}
+          <p className="text-xs text-secondary">Other devices will be signed out.</p>
+          {error && <p className="text-sm text-danger">{error}</p>}
           <Button type="submit" variant="accent" className="w-full" disabled={busy}>
             {busy ? "Saving…" : "Update password"}
           </Button>

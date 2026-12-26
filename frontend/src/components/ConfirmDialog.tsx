@@ -7,7 +7,6 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel = "Delete",
-  cancelLabel = "Cancel",
   confirmBusy,
   onConfirm,
 }: {
@@ -16,21 +15,20 @@ export function ConfirmDialog({
   title: string;
   message: string;
   confirmLabel?: string;
-  cancelLabel?: string;
   confirmBusy?: boolean;
   onConfirm: () => void;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent title={title}>
-        <div className="space-y-3">
+        <div className="space-y-5">
           <p className="text-sm text-secondary whitespace-pre-wrap">{message}</p>
           <div className="flex gap-2">
             <Button className="flex-1" variant="ghost" onClick={() => onOpenChange(false)}>
-              {cancelLabel}
+              Cancel
             </Button>
-            <Button className="flex-1" disabled={confirmBusy} onClick={onConfirm}>
-              <span className="text-danger">{confirmBusy ? "…" : confirmLabel}</span>
+            <Button className="flex-1" variant="danger" disabled={confirmBusy} onClick={onConfirm}>
+              {confirmBusy ? "…" : confirmLabel}
             </Button>
           </div>
         </div>

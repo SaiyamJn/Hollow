@@ -23,7 +23,7 @@ export function DialogContent({
   const hasOverflowOverride = className?.includes("overflow-");
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/80 sm:bg-black/65 sm:backdrop-blur-[3px] animate-fade-in" />
+      <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-black/60 sm:backdrop-blur-[3px] animate-fade-in" />
       <DialogPrimitive.Content
         data-hollow-dialog=""
         style={style}
@@ -37,17 +37,17 @@ export function DialogContent({
           className
         )}
       >
-        <DialogPrimitive.Title className={clsx("text-sm font-medium", hideHeader ? "sr-only" : "text-center flex-1 pr-2")}>
-          {title}
-        </DialogPrimitive.Title>
-        {!hideHeader && (
-          <div className="flex items-center justify-between mb-4">
-            <span className="flex-1" />
-            <DialogPrimitive.Close className="text-secondary hover:text-primary shrink-0">
+        <div className={clsx(hideHeader ? "sr-only" : "mb-5 flex items-start justify-between gap-3")}>
+          <DialogPrimitive.Title className="text-lg font-medium leading-6 tracking-tight">{title}</DialogPrimitive.Title>
+          {!hideHeader && (
+            <DialogPrimitive.Close
+              aria-label="Close"
+              className="-mr-1.5 shrink-0 rounded-lg p-1.5 text-secondary hover:bg-accent-soft hover:text-primary"
+            >
               <X size={16} />
             </DialogPrimitive.Close>
-          </div>
-        )}
+          )}
+        </div>
         {children}
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>

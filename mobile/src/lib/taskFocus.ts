@@ -145,5 +145,3 @@ export function sortByFocusPriority<
   return [...list].sort(compareTaskPriority);
 }
 
-export const sortTasksByPriority = sortByFocusPriority;
-

@@ -39,7 +39,7 @@ import { animateTaskComplete } from "../lib/motion";
 import { useKeyboardBottomInset } from "../hooks/useKeyboardBottomInset";
 import { useLayout } from "../lib/layout";
 import { pickGreeting } from "../lib/greetings";
-import { focusRank, normalizeFocus, focusColor, withAlpha, FOCUS_META, compareTaskPriority, sortByFocusPriority } from "../lib/taskFocus";
+import { normalizeFocus, focusColor, withAlpha, FOCUS_META, compareTaskPriority, sortByFocusPriority } from "../lib/taskFocus";
 import { rememberSection } from "../lib/navMemory";
 
 function relativeTime(iso: string) {
@@ -218,13 +218,6 @@ export default function HomeScreen({ navigation }: any) {
     return true;
   });
   const overdue = open.filter((t) => !completing[t.id] && t.dueAt && new Date(t.dueAt) < startOfToday);
-  const dueToday = open.filter(
-    (t) =>
-      !completing[t.id] &&
-      t.dueAt &&
-      new Date(t.dueAt) >= startOfToday &&
-      new Date(t.dueAt) < endOfToday
-  );
   const scheduledRaw = open
     .filter((t) => t.dueAt && new Date(t.dueAt) < endOfToday)
     .map((t) => ({

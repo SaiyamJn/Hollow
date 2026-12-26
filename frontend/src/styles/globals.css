@@ -43,9 +43,7 @@
   --note-purple-border: rgba(168, 85, 247, 0.38);
   --shadow-card: 0 1px 2px rgba(15, 42, 31, 0.07);
   --shadow-pop: 0 8px 32px rgba(12, 184, 121, 0.16);
-  --glow: radial-gradient(ellipse 72% 52% at 50% -8%, rgba(12, 184, 121, 0.22), transparent 58%),
-    radial-gradient(ellipse 44% 36% at 94% 6%, rgba(245, 158, 11, 0.12), transparent 52%),
-    radial-gradient(ellipse 38% 32% at 6% 12%, rgba(239, 68, 68, 0.07), transparent 50%);
+  --glow: radial-gradient(ellipse 70% 46% at 50% -10%, rgba(12, 184, 121, 0.16), transparent 62%);
   --font-sans: "Sora", ui-sans-serif, system-ui, sans-serif;
 }
 .dark {
@@ -83,9 +81,7 @@
   --note-purple-border: rgba(192, 132, 252, 0.40);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.36);
   --shadow-pop: 0 10px 36px rgba(0, 0, 0, 0.5);
-  --glow: radial-gradient(ellipse 70% 52% at 50% -5%, rgba(94, 233, 181, 0.18), transparent 56%),
-    radial-gradient(ellipse 44% 34% at 90% 10%, rgba(251, 191, 36, 0.09), transparent 52%),
-    radial-gradient(ellipse 36% 30% at 10% 16%, rgba(255, 138, 138, 0.07), transparent 50%);
+  --glow: radial-gradient(ellipse 70% 46% at 50% -10%, rgba(94, 233, 181, 0.12), transparent 62%);
 }
 
 html, body, #root {
@@ -120,6 +116,193 @@ html {
   -webkit-overflow-scrolling: touch;
   scroll-padding-top: 4.25rem;
   scroll-padding-bottom: 32vh;
+}
+
+/* Page scaffold: one gutter and one heading scale everywhere.
+   Layered, so a page can still adjust these with utilities. */
+@layer components {
+.page {
+  margin-inline: auto;
+  width: 100%;
+  padding: 2.5rem 1.5rem 3rem;
+}
+.page-title {
+  font-size: clamp(1.75rem, 1.4rem + 1.2vw, 2.25rem);
+  line-height: 1.15;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+}
+.link-quiet {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0.65rem;
+  border-radius: 0.65rem;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+.link-quiet:hover { color: var(--text-primary); background: var(--accent-soft); }
+.field {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 0.625rem 0.875rem;
+  font-size: 0.875rem;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--surface-2) 45%, transparent);
+}
+.field::placeholder { color: var(--text-secondary); }
+.field:hover { border-color: color-mix(in srgb, var(--accent) 35%, var(--border)); }
+.field:focus { outline: none; border-color: var(--accent); }
+.field option { background: var(--surface-1); }
+}
+
+/* Children arrive one after another. */
+.stagger > * { animation: rise-in 0.5s cubic-bezier(0.16, 1, 0.3, 1) backwards; }
+.stagger > :nth-child(2) { animation-delay: 50ms; }
+.stagger > :nth-child(3) { animation-delay: 100ms; }
+.stagger > :nth-child(4) { animation-delay: 150ms; }
+.stagger > :nth-child(5) { animation-delay: 200ms; }
+.stagger > :nth-child(n + 6) { animation-delay: 240ms; }
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(10px); }
+}
+
+/* Sliding thumb shared by the dock and segmented controls. --i is the active index. */
+.slider {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+}
+.slider::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: calc(100% / var(--n));
+  border-radius: 999px;
+  background: var(--thumb, var(--accent-soft));
+  transform: translateX(calc(100% * var(--i)));
+  transition: transform 0.45s cubic-bezier(0.34, 1.35, 0.5, 1), opacity 0.2s ease;
+}
+.slider[data-none="true"]::before { opacity: 0; }
+.slider > * { position: relative; }
+
+/* Dock labels appear above the icon on hover or keyboard focus. */
+.dock-tip {
+  position: absolute;
+  bottom: calc(100% + 0.9rem);
+  left: 50%;
+  translate: -50% 4px;
+  padding: 0.3rem 0.6rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  font-size: 0.6875rem;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease, translate 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+:is(a, button):is(:hover, :focus-visible) > .dock-tip { opacity: 1; translate: -50% 0; }
+@media (hover: none) { .dock-tip { display: none; } }
+
+/* Round checkbox: the tick draws in while a ring pops outward. */
+.check {
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  border: 1.5px solid color-mix(in srgb, var(--text-secondary) 55%, transparent);
+  color: var(--surface-0);
+}
+.check:hover { border-color: var(--accent); }
+.check svg { width: 100%; height: 100%; }
+.check path {
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+}
+.check-on {
+  border-color: var(--accent);
+  background: var(--accent);
+  animation: check-pop 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.check-on path { stroke-dashoffset: 0; transition: stroke-dashoffset 0.25s ease 0.05s; }
+@keyframes check-pop {
+  0% { box-shadow: 0 0 0 0 var(--accent); }
+  100% { box-shadow: 0 0 0 8px transparent; }
+}
+
+/* Notebook covers swing open on their spine. */
+.book { perspective: 1100px; }
+.book-body {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 5;
+  border-radius: 0.5rem 1rem 1rem 0.5rem;
+  background:
+    repeating-linear-gradient(transparent 0 1.35rem, color-mix(in srgb, var(--border) 60%, transparent) 1.35rem calc(1.35rem + 1px)),
+    var(--surface-1);
+  border: 1px solid var(--border);
+  transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.book-cover {
+  position: absolute;
+  inset: -1px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 1.1rem 1.1rem 1.1rem 1.6rem;
+  border-radius: inherit;
+  border: 1px solid var(--border);
+  text-align: left;
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--accent) 26%, transparent) 0 0.45rem, transparent 0.45rem),
+    linear-gradient(150deg, color-mix(in srgb, var(--accent) 13%, var(--surface-1)), var(--surface-1) 62%);
+  box-shadow: var(--shadow-card);
+  transform-origin: left center;
+  transition: transform 0.6s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.3s ease, box-shadow 0.6s ease;
+}
+.book:has(.book-body:is(:hover, :focus-visible)) .book-cover {
+  transform: rotateY(-32deg);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  box-shadow: 18px 14px 34px rgba(0, 0, 0, 0.22);
+}
+.book:has(.book-body:is(:hover, :focus-visible)) .book-body { transform: translateY(-4px); }
+.book[data-sealed="true"]:has(.book-body:is(:hover, :focus-visible)) .book-cover { transform: rotateY(-7deg); }
+
+/* Graph labels: anchored on the dot, readable text beside it. */
+.graph-label {
+  position: absolute;
+  top: -0.75rem;
+  left: -0.75rem;
+  height: 1.5rem;
+  padding: 0 0.25rem 0 2.1rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  line-height: 1.5rem;
+  white-space: nowrap;
+  color: var(--text-primary);
+  opacity: var(--depth, 1);
+  text-shadow: 0 0 6px var(--surface-0), 0 0 2px var(--surface-0);
+  transition: opacity 0.2s ease, color 0.2s ease;
+}
+/* Near the right edge the text moves to the left of the dot. */
+.graph-label[data-flip="true"] { padding: 0 2.1rem 0 0.25rem; }
+.graph-label[data-dim="true"] { opacity: 0.12; }
+.graph-label:is(:hover, :focus-visible) { opacity: 1; color: var(--accent); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 h1, h2, h3, h4, h5, h6, strong, b { font-weight: 500; }
 
@@ -193,7 +376,7 @@ input, textarea, .glass, .glass-input {
 }
 
 .page-sticky-title {
-  background-color: color-mix(in srgb, var(--surface-0) 82%, transparent);
+  background-color: color-mix(in srgb, var(--surface-0) 70%, transparent);
   backdrop-filter: blur(16px) saturate(1.2);
   -webkit-backdrop-filter: blur(16px) saturate(1.2);
 }
@@ -274,6 +457,10 @@ input, textarea, .glass, .glass-input {
 .group:hover .row-actions,
 .group:focus-within .row-actions {
   opacity: 1;
+}
+/* Touch screens have no hover, so the actions stay visible. */
+@media (hover: none) {
+  .row-actions { opacity: 1; }
 }
 /* The specific control under the keyboard caret is always readable. */
 .row-actions:focus-visible,
@@ -385,45 +572,15 @@ input, textarea, .glass, .glass-input {
 }
 
 /* App-wide lively chrome */
-.icon-well {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0.75rem;
-  background: var(--accent-soft);
-  color: var(--accent);
-}
 .section-label {
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
-  font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 0.8125rem;
+  font-weight: 500;
   color: var(--text-secondary);
 }
-.section-label::before {
-  content: "";
-  width: 0.4rem;
-  height: 0.4rem;
-  border-radius: 999px;
-  background: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-  flex-shrink: 0;
-}
-.section-label-danger::before {
-  background: var(--danger);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent);
-}
-.section-label-warn::before {
-  background: var(--warn);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent);
-}
-.section-label-muted::before {
-  background: var(--text-secondary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--text-secondary) 14%, transparent);
-}
+.section-label-danger { color: var(--danger); }
 .status-chip {
   display: inline-flex;
   align-items: center;
@@ -442,48 +599,20 @@ input, textarea, .glass, .glass-input {
   background: var(--accent-soft);
   border-color: color-mix(in srgb, var(--accent) 22%, transparent);
 }
-.status-chip-danger {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 12%, transparent);
-  border-color: color-mix(in srgb, var(--danger) 25%, transparent);
-}
 .status-chip-warn {
   color: var(--warn);
   background: color-mix(in srgb, var(--warn) 12%, transparent);
   border-color: color-mix(in srgb, var(--warn) 25%, transparent);
 }
-.status-chip-muted {
+.nav-step {
+  display: inline-grid;
+  place-items: center;
+  min-width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
   color: var(--text-secondary);
-  background: color-mix(in srgb, var(--surface-2) 80%, transparent);
-  border-color: var(--border);
 }
-.panel-accent {
-  border-left: 3px solid var(--accent);
-}
-.row-starred {
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--accent) 8%, transparent),
-    transparent 40%
-  );
-}
-.task-row-starred {
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--accent) 5%, transparent),
-    transparent 50%
-  );
-}
-.chip-idle {
-  border: 1px solid var(--border);
-  color: var(--text-secondary);
-  background: color-mix(in srgb, var(--surface-1) 55%, transparent);
-}
-.chip-active {
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  color: var(--accent);
-  background: var(--accent-soft);
-}
+.nav-step:hover { background: var(--accent-soft); color: var(--accent); }
 
 /* Month calendar — fills viewport; only day cells scroll when crowded. */
 .cal-month-shell {
@@ -502,33 +631,8 @@ input, textarea, .glass, .glass-input {
   overflow: hidden;
   touch-action: pan-y pan-x;
   border: 1px solid var(--border);
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--accent) 9%, transparent),
-      transparent 28%
-    ),
-    color-mix(in srgb, var(--surface-1) 78%, transparent);
-  backdrop-filter: blur(18px) saturate(1.45);
-  -webkit-backdrop-filter: blur(18px) saturate(1.45);
+  background: color-mix(in srgb, var(--surface-1) 60%, transparent);
   box-shadow: var(--shadow-card);
-}
-.dark .cal-month-board {
-  background:
-    linear-gradient(
-      165deg,
-      color-mix(in srgb, var(--accent) 12%, transparent),
-      transparent 36%
-    ),
-    linear-gradient(
-      210deg,
-      color-mix(in srgb, var(--warn) 4%, transparent),
-      transparent 40%
-    ),
-    color-mix(in srgb, var(--surface-1) 72%, transparent);
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, white 6%, transparent),
-    var(--shadow-card);
 }
 .cal-month-weekdays {
   display: grid;
@@ -560,10 +664,10 @@ input, textarea, .glass, .glass-input {
   border-right: none;
 }
 .cal-day-cell.weekend {
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
-.dark .cal-day-cell.weekend {
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
+.cal-day-cell:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .cal-day-cell.past {
   opacity: 0.4;
@@ -578,12 +682,6 @@ input, textarea, .glass, .glass-input {
 .cal-day-cell.today {
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
-}
-.dark .cal-day-cell.today {
-  background: color-mix(in srgb, var(--accent) 15%, transparent);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, transparent),
-    inset 0 0 24px color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .cal-day-cell.selected:not(.today) {
   background: color-mix(in srgb, var(--accent) 9%, transparent);
@@ -617,6 +715,9 @@ input, textarea, .glass, .glass-input {
 }
 .cal-day-tasks .focus-pill:hover {
   filter: brightness(1.08);
+}
+@media (max-width: 639px) {
+  .cal-day-tasks .focus-pill { border-left-width: 3px; padding-inline: 0.2rem 0; }
 }
 .cal-pill-time {
   flex-shrink: 0;

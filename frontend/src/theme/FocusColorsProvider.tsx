@@ -50,7 +50,7 @@ export function normalizeHex(input: string): string | null {
   return null;
 }
 
-export function hexToRgba(hex: string, alpha: number): string {
+function hexToRgba(hex: string, alpha: number): string {
   const norm = normalizeHex(hex);
   if (!norm) return `rgba(128, 128, 128, ${alpha})`;
   const clean = norm.slice(1);

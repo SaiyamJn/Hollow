@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { Bell, BellOff, KeyRound, Moon, Pencil, RotateCcw, Sun } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { KeyRound, Pencil, RotateCcw } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTheme } from "../theme/ThemeProvider";
 import { useFont } from "../theme/FontProvider";
@@ -26,7 +26,6 @@ import {
 import {
   APP_BUILD,
   APP_COPYRIGHT,
-  APP_NAME,
   APP_PLATFORM,
   APP_TAGLINE,
   APP_VERSION,
@@ -42,9 +41,33 @@ import {
 } from "../lib/keybinds";
 import { AccountAvatar, ChangePasswordDialog, EditProfileDialog } from "../components/AccountDialogs";
 import { BrandMark } from "../components/BrandMark";
+import { PageHeader } from "../components/PageHeader";
+import { Segmented } from "../components/Segmented";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Button } from "../components/ui/button";
 import { useNavigate } from "react-router-dom";
+
+const THEMES = [
+  { id: "light", label: "Light" },
+  { id: "dark", label: "Dark" },
+] as const;
+const ON_OFF = [
+  { id: "on", label: "On" },
+  { id: "off", label: "Off" },
+] as const;
+
+/** One settings row: what it is on the left, the control on the right. */
+function Row({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="grid gap-x-10 gap-y-4 py-8 sm:grid-cols-[13rem_1fr]">
+      <div>
+        <h2 className="text-base font-medium">{title}</h2>
+        {hint && <p className="mt-1 text-sm leading-relaxed text-secondary">{hint}</p>}
+      </div>
+      <div className="min-w-0 space-y-4">{children}</div>
+    </section>
+  );
+}
 
 export default function Settings() {
   const { theme, toggle } = useTheme();
@@ -164,14 +187,6 @@ export default function Settings() {
     navigate("/login", { replace: true });
   }
 
-  async function onRevokeSession(id: string, current: boolean) {
-    setSessionConfirm({ kind: "one", id, current });
-  }
-
-  async function onRevokeOthers() {
-    setSessionConfirm({ kind: "others" });
-  }
-
   async function runSessionConfirm() {
     if (!sessionConfirm) return;
     const pending = sessionConfirm;
@@ -218,263 +233,213 @@ export default function Settings() {
   const otherCount = sessionList.filter((s) => !s.current).length;
 
   return (
-    <div className="max-w-lg mx-auto px-7 py-10 space-y-4">
-      <div className="text-center mb-2">
-        <h1 className="text-xl font-medium">Settings</h1>
-        <p className="text-sm text-secondary mt-1">Make it feel like yours.</p>
-      </div>
-
-      <section className="rounded-2xl border border-border glass-strong p-5 shadow-card text-center space-y-3 panel-accent">
-        <h2 className="section-label justify-center mb-1">Account</h2>
-        <div className="flex flex-col items-center gap-3 pt-1">
-          <AccountAvatar name={user?.name} size="lg" />
-          <div className="min-w-0 max-w-full">
-            <p className="text-base font-medium text-primary tracking-tight truncate">{user?.name}</p>
-            <p className="text-sm text-secondary mt-1 break-all">
-              {user?.username ? `@${user.username}` : null}
-              {user?.username && user?.email ? " · " : null}
-              {user?.email}
-            </p>
+    <div className="page max-w-3xl animate-rise-in">
+      <PageHeader title="Settings" />
+      <div className="divide-y divide-border/60 border-t border-border/60">
+        <Row title="Account">
+          <div className="flex items-center gap-4">
+            <AccountAvatar name={user?.name} size="lg" />
+            <div className="min-w-0">
+              <p className="truncate text-base font-medium">{user?.name}</p>
+              <p className="break-all text-sm text-secondary">
+                {[user?.username && `@${user.username}`, user?.email].filter(Boolean).join(" · ")}
+              </p>
+            </div>
           </div>
-        </div>
-        {accountNotice && <p className="text-sm text-accent">{accountNotice}</p>}
-        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
-          <Button onClick={() => setProfileOpen(true)}>
-            <Pencil size={16} />
-            Profile
-          </Button>
-          <Button onClick={() => setPasswordOpen(true)}>
-            <KeyRound size={16} />
-            Change password
-          </Button>
-        </div>
-        <EditProfileDialog
-          open={profileOpen}
-          onOpenChange={setProfileOpen}
-          onSaved={({ revoked }) => onAccountSaved(revoked)}
-        />
-        <ChangePasswordDialog
-          open={passwordOpen}
-          onOpenChange={setPasswordOpen}
-          onSaved={({ revoked }) => onAccountSaved(revoked)}
-        />
-      </section>
+          {accountNotice && <p className="text-sm text-accent">{accountNotice}</p>}
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setProfileOpen(true)}>
+              <Pencil size={16} />
+              Profile
+            </Button>
+            <Button onClick={() => setPasswordOpen(true)}>
+              <KeyRound size={16} />
+              Change password
+            </Button>
+          </div>
+          <EditProfileDialog
+            open={profileOpen}
+            onOpenChange={setProfileOpen}
+            onSaved={({ revoked }) => onAccountSaved(revoked)}
+          />
+          <ChangePasswordDialog
+            open={passwordOpen}
+            onOpenChange={setPasswordOpen}
+            onSaved={({ revoked }) => onAccountSaved(revoked)}
+          />
+        </Row>
 
-      <section className="rounded-2xl border border-border glass-strong p-5 shadow-card text-center space-y-3">
-        <div>
-          <h2 className="section-label justify-center mb-1">Theme</h2>
-          <p className="text-sm text-secondary mt-0.5">Currently {theme}</p>
-        </div>
-        <Button onClick={toggle}>
-          {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-          {theme === "dark" ? "Light" : "Dark"}
-        </Button>
-      </section>
+        <Row title="Theme">
+          <Segmented label="Theme" options={THEMES} value={theme} onChange={(next) => next !== theme && toggle()} />
+        </Row>
 
-      <section className="rounded-2xl border border-border glass-strong p-5 shadow-card text-center space-y-3">
-        <div>
-          <h2 className="section-label justify-center mb-1">Font</h2>
-          <p className="text-sm text-secondary mt-0.5">The voice of your words on screen</p>
-        </div>
-        <select
-          className="w-full rounded-lg border border-border glass-input px-3 py-2.5 text-sm text-primary focus:outline-none focus:border-accent"
-          value={font}
-          onChange={(e) => setFont(e.target.value as typeof font)}
-          style={{ fontFamily: FONT_OPTIONS.find((o) => o.id === font)?.family }}
-        >
-          {FONT_OPTIONS.map((opt) => (
-            <option key={opt.id} value={opt.id} style={{ fontFamily: opt.family }}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-      </section>
+        <Row title="Font" hint="The voice of your words on screen.">
+          <select
+            className="field"
+            aria-label="Font"
+            value={font}
+            onChange={(e) => setFont(e.target.value as typeof font)}
+            style={{ fontFamily: FONT_OPTIONS.find((o) => o.id === font)?.family }}
+          >
+            {FONT_OPTIONS.map((opt) => (
+              <option key={opt.id} value={opt.id} style={{ fontFamily: opt.family }}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </Row>
 
-      <FocusColorsSettingsSection />
+        <FocusColorsSettingsSection />
 
-      <section className="rounded-2xl border border-border glass-strong p-5 shadow-card text-center space-y-3">
-        <div>
-          <h2 className="section-label justify-center mb-1">Task reminders</h2>
-          <p className="text-sm text-secondary mt-0.5">
-            A little tap on the shoulder when something's due. Complete it from the popup, or snooze for an hour.
-          </p>
-          {reminderError && <p className="text-sm text-danger mt-2">{reminderError}</p>}
-        </div>
-        <Button onClick={() => void toggleReminders()}>
-          {reminders ? <Bell size={16} /> : <BellOff size={16} />}
-          {reminders ? "On" : "Off"}
-        </Button>
-      </section>
+        <Row title="Task reminders" hint="A nudge when something is due. Complete it from the popup, or snooze for an hour.">
+          <Segmented
+            label="Task reminders"
+            options={ON_OFF}
+            value={reminders ? "on" : "off"}
+            onChange={(next) => (next === "on") !== reminders && void toggleReminders()}
+          />
+          {reminderError && <p className="text-sm text-danger">{reminderError}</p>}
+        </Row>
 
-      <section className="rounded-2xl border border-border glass-strong p-5 shadow-card space-y-3 text-center">
-        <div>
-          <h2 className="section-label justify-center mb-1">Keyboard shortcuts</h2>
-          <p className="text-sm text-secondary mt-0.5">
-            Click a shortcut to rebind it. Esc cancels.
-          </p>
+        <Row title="Keyboard shortcuts" hint="Click a shortcut to rebind it. Esc cancels.">
+          <ul className="divide-y divide-border/40">
+            {KEYBIND_DEFS.map((def) => {
+              const active = recording === def.id;
+              return (
+                <li key={def.id} className="flex items-center justify-between gap-4 py-2 text-sm">
+                  <span className="text-sm text-secondary">{def.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBindError(null);
+                      setRecording(active ? null : def.id);
+                    }}
+                    className={
+                      active
+                        ? "shrink-0 rounded-md border border-accent bg-accent-soft px-2.5 py-1 text-xs text-accent font-medium animate-pulse-soft"
+                        : "shrink-0 rounded-md border border-border glass-input px-2.5 py-1 text-xs text-primary font-medium hover:border-accent hover:text-accent transition-colors"
+                    }
+                  >
+                    {active ? "Press keys…" : formatCombo(binds[def.id])}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {bindError && <p className="text-sm text-danger">{bindError}</p>}
           <Button
-            className="mt-2"
+            variant="ghost"
+            className="-ml-3.5"
             onClick={() => {
               resetDefaults();
               setRecording(null);
               setBindError(null);
             }}
           >
-            Reset
+            <RotateCcw size={14} /> Reset shortcuts
           </Button>
-        </div>
+        </Row>
 
-        <ul className="space-y-1 text-left">
-          {KEYBIND_DEFS.map((def) => {
-            const active = recording === def.id;
-            return (
-              <li key={def.id} className="flex items-center justify-between gap-4 text-sm py-1.5">
-                <span className="text-sm text-secondary">{def.label}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBindError(null);
-                    setRecording(active ? null : def.id);
-                  }}
-                  className={
-                    active
-                      ? "shrink-0 rounded-md border border-accent bg-accent-soft px-2.5 py-1 text-xs text-accent font-medium animate-pulse-soft"
-                      : "shrink-0 rounded-md border border-border glass-input px-2.5 py-1 text-xs text-primary font-medium hover:border-accent hover:text-accent transition-colors"
-                  }
-                >
-                  {active ? "Press keys…" : formatCombo(binds[def.id])}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-        {bindError && <p className="text-sm text-danger">{bindError}</p>}
-      </section>
-
-      <section className="rounded-2xl border border-border glass-strong p-5 shadow-card space-y-3">
-        <div className="text-center">
-          <h2 className="section-label justify-center mb-1">Devices</h2>
-          <p className="text-sm text-secondary mt-0.5">
-            Where this account is signed in. Sign out remotely anytime.
-          </p>
-          {sessionNotice && <p className="text-sm text-accent mt-2">{sessionNotice}</p>}
-        </div>
-        {sessionsError ? (
-          <p className="text-sm text-danger text-center">
-            Couldn&apos;t load devices. Sign in again after updating the server.
-          </p>
-        ) : sessionsLoading && !sessions ? (
-          <p className="text-sm text-secondary text-center">Loading…</p>
-        ) : (
-          <ul className="divide-y divide-border text-left">
-            {sessionList.map((s) => (
-              <li key={s.id} className="flex items-center gap-3 py-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-medium text-primary truncate">{s.deviceName}</span>
-                    {s.current && (
-                      <span className="text-[10px] font-semibold uppercase tracking-wide text-accent bg-accent-soft px-1.5 py-0.5 rounded-full">
-                        This device
-                      </span>
-                    )}
+        <Row
+          title="Devices"
+          hint={`${sessionList.length} signed in. Sign out of any of them from here.`}
+        >
+          {sessionNotice && <p className="text-sm text-accent">{sessionNotice}</p>}
+          {sessionsError ? (
+            <p className="text-sm text-danger">
+              Couldn&apos;t load devices. Sign in again after updating the server.
+            </p>
+          ) : sessionsLoading && !sessions ? (
+            <p className="text-sm text-secondary">Loading…</p>
+          ) : (
+            <ul className="-mt-3 divide-y divide-border/40">
+              {sessionList.map((s) => (
+                <li key={s.id} className="flex items-center gap-3 py-3">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-sm font-medium text-primary truncate">{s.deviceName}</span>
+                      {s.current && (
+                        <span className="status-chip status-chip-accent">This device</span>
+                      )}
+                    </div>
+                    <p className="text-xs text-secondary mt-0.5">
+                      Active {relativeTime(s.lastSeenAt)} · signed in {relativeTime(s.createdAt)}
+                    </p>
                   </div>
-                  <p className="text-xs text-secondary mt-0.5">
-                    Active {relativeTime(s.lastSeenAt)} · signed in {relativeTime(s.createdAt)}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void onRevokeSession(s.id, s.current)}
-                  className="shrink-0 text-sm text-danger font-medium hover:underline"
-                >
-                  {s.current ? "Log out" : "Sign out"}
-                </button>
-              </li>
+                  <button
+                    type="button"
+                    onClick={() => setSessionConfirm({ kind: "one", id: s.id, current: s.current })}
+                    className="shrink-0 text-sm text-danger font-medium hover:underline"
+                  >
+                    {s.current ? "Log out" : "Sign out"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="flex flex-wrap gap-2">
+            {otherCount > 0 && (
+              <Button onClick={() => setSessionConfirm({ kind: "others" })}>
+                Sign out {otherCount} other device{otherCount === 1 ? "" : "s"}
+              </Button>
+            )}
+            <Button onClick={() => void signOutLocal()}>Log out of this browser</Button>
+          </div>
+        </Row>
+
+        <ConfirmDialog
+          open={sessionConfirm !== null}
+          onOpenChange={(o) => !o && setSessionConfirm(null)}
+          title={
+            sessionConfirm?.kind === "others"
+              ? "Sign out other devices?"
+              : sessionConfirm?.current
+                ? "Log out of this browser?"
+                : "Sign out this device?"
+          }
+          message={
+            sessionConfirm?.kind === "others"
+              ? "Every other device signed into this account will be signed out. This browser stays signed in."
+              : sessionConfirm?.current
+                ? "You'll need to sign in again in this browser."
+                : "That device will be signed out immediately."
+          }
+          confirmLabel={
+            sessionConfirm?.kind === "others"
+              ? "Sign out others"
+              : sessionConfirm?.current
+                ? "Log out"
+                : "Sign out"
+          }
+          onConfirm={() => void runSessionConfirm()}
+        />
+
+        <Row title="About" hint={APP_TAGLINE}>
+          <BrandMark size="md" wordmark />
+          <dl className="divide-y divide-border/40 text-sm">
+            {[
+              ["Version", APP_VERSION],
+              ["Build", APP_BUILD],
+              ["Client", APP_PLATFORM],
+              [
+                "Server",
+                health?.ok
+                  ? `${health.name ?? "Hollow"} ${health.version ?? ""}`
+                  : health === undefined
+                    ? "Checking…"
+                    : "Unavailable",
+              ],
+              ["Encryption", "AES-256-GCM at rest"],
+            ].map(([term, value]) => (
+              <div key={term} className="flex justify-between gap-4 py-2">
+                <dt className="text-secondary">{term}</dt>
+                <dd className="tabular-nums">{value}</dd>
+              </div>
             ))}
-          </ul>
-        )}
-        <p className="text-xs text-secondary text-center">
-          {sessionList.length} device{sessionList.length === 1 ? "" : "s"} signed in
-        </p>
-        {otherCount > 0 && (
-          <div className="flex justify-center">
-            <Button onClick={() => void onRevokeOthers()}>
-              Sign out {otherCount} other device{otherCount === 1 ? "" : "s"}
-            </Button>
-          </div>
-        )}
-        <div className="flex justify-center pt-1">
-          <Button onClick={() => void signOutLocal()}>Log out of this browser</Button>
-        </div>
-      </section>
-
-      <ConfirmDialog
-        open={sessionConfirm !== null}
-        onOpenChange={(o) => !o && setSessionConfirm(null)}
-        title={
-          sessionConfirm?.kind === "others"
-            ? "Sign out other devices?"
-            : sessionConfirm?.current
-              ? "Log out of this browser?"
-              : "Sign out this device?"
-        }
-        message={
-          sessionConfirm?.kind === "others"
-            ? "Every other device signed into this account will be signed out. This browser stays signed in."
-            : sessionConfirm?.current
-              ? "You'll need to sign in again in this browser."
-              : "That device will be signed out immediately."
-        }
-        confirmLabel={
-          sessionConfirm?.kind === "others"
-            ? "Sign out others"
-            : sessionConfirm?.current
-              ? "Log out"
-              : "Sign out"
-        }
-        onConfirm={() => void runSessionConfirm()}
-      />
-
-      <section className="rounded-2xl border border-border glass-strong p-5 shadow-card text-center space-y-4">
-        <div className="flex flex-col items-center gap-3">
-          <BrandMark size="xl" />
-          <div>
-            <h2 className="text-base font-medium tracking-tight text-primary">{APP_NAME}</h2>
-            <p className="text-sm text-secondary max-w-xs mt-1">{APP_TAGLINE}</p>
-          </div>
-        </div>
-
-        <dl className="text-left text-sm space-y-2 border-t border-border pt-4">
-          <div className="flex justify-between gap-4">
-            <dt className="text-secondary">Version</dt>
-            <dd className="text-primary font-medium tabular-nums">{APP_VERSION}</dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-secondary">Build</dt>
-            <dd className="text-primary tabular-nums">{APP_BUILD}</dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-secondary">Client</dt>
-            <dd className="text-primary">{APP_PLATFORM}</dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-secondary">Server</dt>
-            <dd className="text-primary tabular-nums">
-              {health?.ok
-                ? `${health.name ?? "Hollow"} ${health.version ?? "—"}`
-                : health === undefined
-                  ? "Checking…"
-                  : "Unavailable"}
-            </dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-secondary">Encryption</dt>
-            <dd className="text-primary">AES-256-GCM at rest</dd>
-          </div>
-        </dl>
-
-        <p className="text-xs text-secondary border-t border-border pt-3">{APP_COPYRIGHT}</p>
-      </section>
+          </dl>
+          <p className="text-xs text-secondary">{APP_COPYRIGHT}</p>
+        </Row>
+      </div>
     </div>
   );
 }
@@ -500,13 +465,8 @@ function FocusColorsSettingsSection() {
   const hasAnyCustom = categories.some((c) => isCustom(c));
 
   return (
-    <section className="rounded-2xl border border-border glass-strong p-5 shadow-card space-y-4">
-      <div className="text-center">
-        <h2 className="section-label justify-center mb-1">Focus colors</h2>
-        <p className="text-sm text-secondary mt-0.5">Customize priority hues for your task boards and calendar</p>
-      </div>
-
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+    <Row title="Focus colors" hint="The priority hues on your boards and calendar.">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {categories.map((cat) => {
           const meta = FOCUS_META[cat];
           const color = overrides[cat] ?? DEFAULT_FOCUS_COLORS[cat][theme];
@@ -517,17 +477,16 @@ function FocusColorsSettingsSection() {
               key={cat}
               type="button"
               onClick={() => openPicker(cat)}
-              className="flex flex-col items-center gap-2 p-3 rounded-xl border border-border hover:border-accent/60 glass transition-all hover:scale-[1.02] text-center group"
+              className="flex items-center gap-2.5 rounded-xl border border-border p-2.5 text-left hover:border-accent/50"
             >
-              <div
-                className="w-8 h-8 rounded-full border-2 border-white/20 shadow-sm transition-transform group-hover:scale-110 flex items-center justify-center"
+              <span
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-lg"
                 style={{ backgroundColor: color }}
               >
-                {custom && <span className="w-1.5 h-1.5 rounded-full bg-white shadow" />}
-              </div>
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-primary">{meta.label}</p>
-                <p className="text-[10px] text-secondary truncate">{meta.hint}</p>
+                {custom && <span className="h-1.5 w-1.5 rounded-full bg-white" title="Custom color" />}
+              </span>
+              <div className="min-w-0" title={meta.hint}>
+                <p className="text-xs font-medium">{meta.label}</p>
               </div>
             </button>
           );
@@ -535,12 +494,9 @@ function FocusColorsSettingsSection() {
       </div>
 
       {hasAnyCustom && (
-        <div className="flex justify-center pt-1">
-          <Button variant="ghost" className="text-xs text-secondary hover:text-danger" onClick={resetAll}>
-            <RotateCcw size={13} />
-            Reset all focus colors
-          </Button>
-        </div>
+        <Button variant="ghost" className="-ml-3.5" onClick={resetAll}>
+          <RotateCcw size={14} /> Reset colors
+        </Button>
       )}
 
       {editing && (
@@ -601,7 +557,8 @@ function FocusColorsSettingsSection() {
                     onChange={(e) => setHexDraft(e.target.value)}
                     placeholder="#RRGGBB"
                     maxLength={9}
-                    className="flex-1 rounded-lg border border-border glass-input px-3 py-2 text-sm text-primary font-mono focus:outline-none focus:border-accent"
+                    className="field flex-1 font-mono"
+                    aria-label="Hex color"
                   />
                   <Button
                     variant="accent"
@@ -621,7 +578,7 @@ function FocusColorsSettingsSection() {
           </DialogContent>
         </Dialog>
       )}
-    </section>
+    </Row>
   );
 }
 

@@ -1,21 +1,21 @@
 // Pages saved from the web are BlockNote JSON; the mobile v1 editor is plain
 // text with rich media support for images and handwriting annotations.
 
-export interface ImageSegment {
+interface ImageSegment {
   type: "image";
   id: string;
   url: string;
   caption?: string;
 }
 
-export interface AnnotationSegment {
+interface AnnotationSegment {
   type: "annotation";
   id: string;
   drawing: string;
   caption?: string;
 }
 
-export interface TextSegment {
+interface TextSegment {
   type: "text";
   id: string;
   text: string;

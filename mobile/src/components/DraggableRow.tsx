@@ -1,9 +1,7 @@
 import { useEffect, useRef } from "react";
 import { View, type View as ViewType } from "react-native";
 
-export const LONG_PRESS_MS = 400;
 export const ACTIVATE_PX = 14;
-export const SWAP_COOLDOWN_MS = 220;
 
 type Props = {
   /** Unique slot key used by the parent to identify this row for swapping. */
@@ -55,9 +53,7 @@ export type DragSlot = {
 
 /** Returns the slot the finger is over, ignoring the dragged row itself. */
 export function hitTestSlot(
-  pageX: number,
   pageY: number,
-  containerX: number,
   containerY: number,
   slots: DragSlot[],
   excludeSlotKey: string | null

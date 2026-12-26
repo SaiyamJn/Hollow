@@ -9,7 +9,7 @@ export function normalizeFocus(value: string | null | undefined): TaskFocus {
   return "none";
 }
 
-export function focusRank(focus: TaskFocus | string | null | undefined): number {
+function focusRank(focus: TaskFocus | string | null | undefined): number {
   switch (normalizeFocus(focus)) {
     case "critical":
       return 4;

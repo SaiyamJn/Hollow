@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   Book,
   CalendarDays,
@@ -18,7 +18,8 @@ import {
   Waypoints,
 } from "lucide-react";
 import clsx from "clsx";
-import { fetchNotebooks, fetchQuickNotes, openDailyNote } from "../lib/api";
+import { fetchNotebooks, fetchQuickNotes } from "../lib/api";
+import { useDailyNote } from "../lib/useDailyNote";
 import { formatCombo, useKeybindsStore } from "../lib/keybinds";
 import { useUiStore } from "../stores/ui";
 import { useUnlockStore } from "../stores/unlock";
@@ -60,7 +61,6 @@ export function CommandPalette() {
   const sectionPasswords = useUnlockStore((s) => s.sectionPasswords);
   const navigate = useNavigate();
   const location = useLocation();
-  const queryClient = useQueryClient();
   const { theme, toggle: toggleTheme } = useTheme();
   const binds = useKeybindsStore((s) => s.binds);
 
@@ -76,13 +76,7 @@ export function CommandPalette() {
     enabled: open,
   });
 
-  const daily = useMutation({
-    mutationFn: openDailyNote,
-    onSuccess: (note) => {
-      queryClient.invalidateQueries({ queryKey: ["notebooks"] });
-      navigate(`/notebooks/${note.notebookId}/sections/${note.sectionId}/pages/${note.id}`);
-    },
-  });
+  const daily = useDailyNote();
 
   useEffect(() => {
     if (open) {
@@ -351,11 +345,11 @@ export function CommandPalette() {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/40 animate-fade-in"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] animate-fade-in"
       onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}
     >
       <div
-        className="absolute left-1/2 top-[16%] w-full max-w-lg -translate-x-1/2 rounded-2xl border border-border
+        className="absolute left-1/2 top-[16%] w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 rounded-2xl border border-border
                    glass-strong shadow-pop overflow-hidden animate-palette-in"
         onKeyDown={onKeyDown}
       >
@@ -363,20 +357,21 @@ export function CommandPalette() {
           <Search size={15} className="text-secondary shrink-0" />
           <input
             ref={inputRef}
-            className="flex-1 bg-transparent py-3 text-sm focus:outline-none placeholder:text-secondary"
+            className="flex-1 bg-transparent py-4 text-base focus:outline-none focus-visible:shadow-none placeholder:text-secondary"
             placeholder="Search notebooks, pages, notes…"
+            aria-label="Search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
           <kbd className="text-[10px] text-secondary border border-border rounded px-1.5 py-0.5">Esc</kbd>
         </div>
-        <div ref={listRef} className="max-h-80 overflow-y-auto p-1.5">
+        <div ref={listRef} className="max-h-96 overflow-y-auto p-1.5">
           {filtered.length === 0 && <p className="px-3 py-6 text-center text-sm text-secondary">No matches.</p>}
           {filtered.map((item, i) => (
             <button
               key={item.id}
               className={clsx(
-                "w-full flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors",
+                "w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm transition-colors",
                 i === selected ? "bg-accent-soft text-primary" : "text-secondary hover:bg-surface-2"
               )}
               onMouseEnter={() => setSelected(i)}

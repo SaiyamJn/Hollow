@@ -19,9 +19,7 @@ export function GroupSelector({
   return (
     <div className="space-y-1.5 text-left">
       <div className="flex items-center justify-between text-xs text-secondary">
-        <span className="font-medium uppercase tracking-wide text-[10px]">
-          Group / Class {defaultGroup && !value && <span className="opacity-60 lowercase font-normal">(default: {defaultGroup})</span>}
-        </span>
+        <span className="font-medium">Class</span>
         {value && (
           <button
             type="button"
@@ -33,10 +31,10 @@ export function GroupSelector({
         )}
       </div>
       <Input
-        placeholder={defaultGroup ? `Class (default: ${defaultGroup})` : "Group / Class (e.g. Work, Personal)"}
+        placeholder={defaultGroup ? `Default: ${defaultGroup}` : "Work, Personal…"}
+        aria-label="Class"
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="text-xs"
       />
       {availableGroups.length > 0 && (
         <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
@@ -68,31 +66,26 @@ export function GroupFilterBar({
   onSelect,
   onManage,
   defaultGroup,
-  className,
 }: {
   groups: string[];
   selected: string;
   onSelect: (group: string) => void;
-  onManage?: () => void;
+  onManage: () => void;
   defaultGroup?: string;
-  className?: string;
 }) {
-  if (groups.length === 0 && !onManage) return null;
-
   return (
-    <div className={clsx("flex items-center justify-center gap-1.5 flex-wrap", className)}>
+    <div className="flex flex-wrap items-center gap-1">
       {["All", ...groups].map((g) => {
         const isDef = g !== "All" && g === defaultGroup;
         return (
           <button
             key={g}
             type="button"
+            aria-pressed={selected === g}
             onClick={() => onSelect(g)}
             className={clsx(
-              "px-3 py-1 rounded-full text-xs font-medium transition-colors flex items-center gap-1",
-              selected === g
-                ? "bg-accent-soft text-accent font-semibold shadow-xs"
-                : "bg-surface-2/60 text-secondary hover:text-primary hover:bg-surface-2"
+              "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium",
+              selected === g ? "bg-accent-soft text-accent" : "text-secondary hover:text-primary"
             )}
           >
             <span>{g}</span>
@@ -100,17 +93,15 @@ export function GroupFilterBar({
           </button>
         );
       })}
-      {onManage && (
-        <button
-          type="button"
-          onClick={onManage}
-          title="Manage classes (rearrange, edit, delete, default)"
-          className="px-2.5 py-1 rounded-full text-xs font-medium text-secondary hover:text-primary bg-surface-2/40 hover:bg-surface-2 transition-colors flex items-center gap-1"
-        >
-          <SlidersHorizontal size={12} />
-          <span>Classes</span>
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={onManage}
+        title="Manage classes (rearrange, edit, delete, default)"
+        className="flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium text-secondary hover:text-primary"
+      >
+        <SlidersHorizontal size={12} />
+        Classes
+      </button>
     </div>
   );
 }
@@ -203,11 +194,9 @@ export function ManageClassesDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent title="Manage Classes" className="max-w-md">
+      <DialogContent title="Manage classes" className="max-w-md">
         <div className="space-y-4">
-          <p className="text-xs text-secondary text-center -mt-2">
-            Drag to rearrange order · Edit names, delete classes, or choose default.
-          </p>
+          <p className="-mt-3 text-sm text-secondary">Drag to reorder. The starred class is the default for new tasks.</p>
 
           {/* Delete confirmation banner if active */}
           {confirmDelete && (
@@ -240,7 +229,7 @@ export function ManageClassesDialog({
           {/* Class List */}
           <div className="space-y-1 max-h-64 overflow-y-auto pr-1">
             {currentClasses.length === 0 ? (
-              <p className="text-xs text-secondary text-center py-6">
+              <p className="text-xs text-secondary py-6">
                 No classes created yet. Add one below to get started.
               </p>
             ) : (

@@ -1,19 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Book,
-  CheckSquare,
-  FileText,
-  Layers,
-  Link2,
-  LogOut,
-  Search,
-  Shield,
-  StickyNote,
-  Trash2,
-  Users,
-} from "lucide-react";
+import { LogOut, Search, Shield, Trash2 } from "lucide-react";
 import { deleteAdminUser, fetchAdminStats } from "../lib/api";
 import type { AdminUserStats } from "../lib/types";
 import { prefers12HourClock } from "../lib/timeFormat";
@@ -139,27 +127,27 @@ export default function AdminDashboard() {
   }
 
   const totals = data.totals;
-  const cards = [
-    { label: "Users", value: totals.users, icon: <Users size={15} /> },
-    { label: "Notebooks", value: totals.notebooks, icon: <Book size={15} /> },
-    { label: "Sections", value: totals.sections, icon: <Layers size={15} /> },
-    { label: "Pages", value: totals.pages, icon: <FileText size={15} /> },
-    { label: "Quick notes", value: totals.quickNotes, icon: <StickyNote size={15} /> },
-    { label: "Tasks", value: totals.tasks, icon: <CheckSquare size={15} /> },
-    { label: "Wiki links", value: totals.links, icon: <Link2 size={15} /> },
+  const stats: [string, number][] = [
+    ["Users", totals.users],
+    ["Notebooks", totals.notebooks],
+    ["Sections", totals.sections],
+    ["Pages", totals.pages],
+    ["Quick notes", totals.quickNotes],
+    ["Tasks", totals.tasks],
+    ["Wiki links", totals.links],
   ];
 
   return (
     <div className="h-screen overflow-y-auto overscroll-none bg-surface-0 text-primary">
-      <header className="h-12 border-b border-border glass-strong flex items-center justify-between px-4">
+      <header className="flex h-14 items-center justify-between px-4 sm:px-6">
         <div className="flex items-center gap-2.5">
           <BrandMark size="sm" />
           <span className="text-sm font-medium">Hollow Admin</span>
           {adminEmail && <span className="text-xs text-secondary hidden sm:inline">· {adminEmail}</span>}
         </div>
         <div className="flex items-center gap-2">
-          <Link to="/" className="text-xs text-secondary hover:text-primary px-2">
-            App
+          <Link to="/" className="link-quiet">
+            Open app
           </Link>
           <Button
             variant="ghost"
@@ -168,50 +156,46 @@ export default function AdminDashboard() {
               navigate("/admin/login");
             }}
             title="Log out of admin"
+            aria-label="Log out of admin"
           >
             <LogOut size={15} />
           </Button>
         </div>
       </header>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-7 py-8 animate-rise-in space-y-6">
+      <div className="page max-w-6xl animate-rise-in space-y-8">
         <div>
-          <h1 className="text-xl font-medium">Registered users</h1>
-          <p className="text-sm text-secondary mt-1">
-            Account details and usage. Note contents are never shown — locked data stays encrypted.
+          <h1 className="page-title">Registered users</h1>
+          <p className="mt-2 text-sm text-secondary">
+            Account details and usage. Note contents are never shown, and locked data stays encrypted.
           </p>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-          {cards.map((c) => (
-            <div
-              key={c.label}
-              className="rounded-xl border border-border glass p-3 flex flex-col items-center justify-center text-center gap-1.5 min-h-[76px]"
-            >
-              <div className="flex items-center justify-center gap-1.5 text-secondary text-xs">
-                {c.icon}
-                <span>{c.label}</span>
-              </div>
-              <p className="text-xl font-medium text-primary tabular-nums">{c.value}</p>
+        <dl className="stagger grid grid-cols-2 gap-x-6 gap-y-5 border-y border-border/60 py-6 sm:grid-cols-4 lg:grid-cols-7">
+          {stats.map(([label, value]) => (
+            <div key={label} className="flex flex-col-reverse">
+              <dt className="text-sm text-secondary">{label}</dt>
+              <dd className="text-3xl font-medium tabular-nums">{value}</dd>
             </div>
           ))}
-        </div>
+        </dl>
 
         <div className="relative max-w-md">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-secondary" />
           <Input
             className="pl-9"
-            placeholder="Search by name, username, email, or id…"
+            aria-label="Search users"
+            placeholder="Search by name, username, email, or id"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
 
-        <div className="grid lg:grid-cols-[1fr_320px] gap-4 items-start">
-          <div className="rounded-xl border border-border overflow-x-auto">
+        <div className="grid items-start gap-8 lg:grid-cols-[1fr_300px]">
+          <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="text-xs text-secondary border-b border-border glass">
+                <tr className="border-b border-border text-xs text-secondary">
                   <th className="text-left font-medium px-4 py-2.5">User</th>
                   <th className="text-right font-medium px-3 py-2.5">Notebooks</th>
                   <th className="text-right font-medium px-3 py-2.5">Pages</th>
@@ -229,11 +213,13 @@ export default function AdminDashboard() {
                       key={u.id}
                       onClick={() => setSelectedId(u.id)}
                       className={`border-b border-border last:border-b-0 cursor-pointer transition-colors ${
-                        active ? "bg-accent-soft" : "hover:glass"
+                        active ? "bg-accent-soft" : "hover:bg-surface-1"
                       }`}
                     >
                       <td className="px-4 py-2.5">
-                        <p className="font-medium">{u.name}</p>
+                        <button type="button" aria-pressed={active} className="font-medium">
+                          {u.name}
+                        </button>
                         <p className="text-xs text-secondary">
                           @{u.username} · {u.email}
                         </p>
@@ -260,7 +246,7 @@ export default function AdminDashboard() {
             </table>
           </div>
 
-          <aside className="rounded-xl border border-border glass p-5 space-y-3 lg:sticky lg:top-16">
+          <aside className="space-y-4 lg:sticky lg:top-6">
             <h2 className="text-sm font-medium">User details</h2>
             {selected ? (
               <>
@@ -284,13 +270,12 @@ export default function AdminDashboard() {
                   <Detail label="Approx. storage" value={formatBytes(selected.contentBytes)} />
                 </dl>
                 <Button
-                  className="w-full mt-2"
+                  variant="danger"
+                  className="w-full"
                   onClick={() => setConfirmDelete(true)}
                   title="Delete this user and all their data"
                 >
-                  <span className="inline-flex items-center gap-1.5 text-danger">
-                    <Trash2 size={14} /> Remove user
-                  </span>
+                  <Trash2 size={14} /> Remove user
                 </Button>
                 {removeUser.error && (
                   <p className="text-xs text-danger text-center">
@@ -318,13 +303,12 @@ export default function AdminDashboard() {
                 Cancel
               </Button>
               <Button
+                variant="danger"
                 className="flex-1"
                 disabled={!selected || removeUser.isPending}
                 onClick={() => selected && removeUser.mutate(selected.id)}
               >
-                <span className="text-danger">
-                  {removeUser.isPending ? "Removing…" : "Remove user"}
-                </span>
+                {removeUser.isPending ? "Removing…" : "Remove user"}
               </Button>
             </div>
           </div>

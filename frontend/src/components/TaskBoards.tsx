@@ -1,6 +1,7 @@
 import { useState } from "react";
 import clsx from "clsx";
 import { Check } from "lucide-react";
+import { Checkbox } from "./Checkbox";
 import type { Task } from "../lib/types";
 import {
   FOCUS_DOT,
@@ -34,24 +35,12 @@ function BoardCard({
       draggable={!task.done}
       onDragStart={(e) => onDragStart(e, task)}
       onMouseEnter={() => onHover?.()}
-        className={clsx(
-          "focus-pill group/card px-2.5 py-2 cursor-grab active:cursor-grabbing",
-          FOCUS_SOFT_BG[focus]
-        )}
+      className={clsx("focus-pill px-2.5 py-2 cursor-grab active:cursor-grabbing", FOCUS_SOFT_BG[focus])}
     >
       <div className="flex items-start gap-2">
-        <button
-          type="button"
-          onClick={onToggle}
-          className={clsx(
-            "mt-0.5 h-3.5 w-3.5 shrink-0 rounded-[4px] border flex items-center justify-center transition-colors",
-            task.done
-              ? "bg-accent border-accent text-surface-0"
-              : "border-secondary/40 hover:border-accent bg-surface-1/40"
-          )}
-        >
-          {task.done && <Check size={9} strokeWidth={3} />}
-        </button>
+        <span className="pt-0.5">
+          <Checkbox size={15} checked={task.done} onToggle={onToggle} />
+        </span>
         <button type="button" onClick={onEdit} className="flex-1 min-w-0 text-left overflow-hidden">
           <span
             className={clsx(
@@ -214,19 +203,7 @@ export function EisenhowerBoard({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-center gap-3 text-[11px] text-secondary">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--focus-critical)]" />
-          Important ↑
-        </span>
-        <span className="text-border">·</span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-[var(--focus-swift)]" />
-          Urgent →
-        </span>
-        <span className="text-border">·</span>
-        <span>Drag to reclassify</span>
-      </div>
+      <p className="text-xs text-secondary">Importance rises upward, urgency to the left. Drag to reclassify.</p>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         {FOCUS_MATRIX.map((id) => (
           <DropZone key={id} focus={id} onDropId={(tid) => onSetFocus(tid, id)}>
@@ -255,7 +232,7 @@ export function EisenhowerBoard({
             )}
           >
             <div className="flex items-center justify-between mb-2 px-0.5">
-              <span className="text-xs font-semibold text-secondary uppercase tracking-wide">Unsorted</span>
+              <span className="text-xs font-semibold text-secondary ">Unsorted</span>
               <span className="text-[11px] text-secondary tabular-nums">{byFocus("none").length}</span>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -305,8 +282,8 @@ export function KanbanBoard({
   }
 
   return (
-    <div className="h-[calc(100dvh-13.5rem)] min-h-[22rem] max-h-[calc(100dvh-13.5rem)]">
-      <div className="flex gap-3 h-full min-h-0 justify-center">
+    <div className="h-[calc(100dvh-22rem)] min-h-[20rem] overflow-x-auto">
+      <div className="flex gap-3 h-full min-h-0">
         {columns.map((id) => {
           const list = open.filter((t) => normalizeFocus(t.focus) === id);
           const meta = FOCUS_META[id];
@@ -315,7 +292,7 @@ export function KanbanBoard({
               key={id}
               focus={id}
               onDropId={(tid) => onSetFocus(tid, id)}
-              className="flex-1 min-w-[140px] max-w-[240px] h-full"
+              className="h-full min-w-[11rem] flex-1"
             >
               {(active) => (
                 <Column

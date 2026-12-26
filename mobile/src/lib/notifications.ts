@@ -14,16 +14,16 @@ const TOKEN_KEY = "hollow-token";
 
 const CHANNEL_ID = "reminders";
 /** No hyphens/colons — Expo category IDs break otherwise. */
-export const TASK_CATEGORY = "taskreminder";
-export const ACTION_COMPLETE = "complete";
-export const ACTION_SNOOZE = "snooze";
+const TASK_CATEGORY = "taskreminder";
+const ACTION_COMPLETE = "complete";
+const ACTION_SNOOZE = "snooze";
 
 const ACCENT = "#0cb879";
 const SNOOZE_MS = 60 * 60 * 1000;
 const OVERDUE_GRACE_MS = 6 * 60 * 60 * 1000;
 const FOREGROUND_HORIZON_MS = 60 * 60 * 1000;
 
-export const BACKGROUND_NOTIFICATION_TASK = "hollow-background-notification-task";
+const BACKGROUND_NOTIFICATION_TASK = "hollow-background-notification-task";
 
 // Dedup so Complete / Remind later is handled exactly once across foreground listener,
 // getLastNotificationResponseAsync, and the headless background task.
@@ -196,7 +196,7 @@ export function subscribeTaskChange(listener: TaskChangeListener) {
   };
 }
 
-export function emitTaskChange() {
+function emitTaskChange() {
   taskChangeListeners.forEach((fn) => {
     try {
       fn();
@@ -214,7 +214,7 @@ export function emitReminderPrompt(prompt: ReminderPrompt) {
   }
 }
 
-export function notificationIdForTask(taskId: string) {
+function notificationIdForTask(taskId: string) {
   return `hollowtask_${taskId}`;
 }
 

@@ -124,20 +124,6 @@ function nextWallDueAt(fromW: Date, rule: RepeatRule, days: number[] | null, int
   return advanceWallSimple(fromW, rule, step, anchorW);
 }
 
-/** Next due after `from` for a rule (interval, optional weekly weekdays, series anchor). */
-export function nextDueAt(
-  from: Date,
-  rule: RepeatRule,
-  days?: number[] | null,
-  interval = 1,
-  seriesAnchor?: Date | null,
-  tzOffsetMinutes = 0
-): Date {
-  const fromW = toWall(from, tzOffsetMinutes);
-  const anchorW = toWall(seriesAnchor ?? from, tzOffsetMinutes);
-  return fromWall(nextWallDueAt(fromW, rule, days ?? null, interval, anchorW), tzOffsetMinutes);
-}
-
 /**
  * Advance until the next due is strictly after `after` (default: now).
  * Completing an overdue repeat must not spawn another already-past due.

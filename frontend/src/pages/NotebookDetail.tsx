@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
+import clsx from "clsx";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
   ArrowRightLeft,
-  ChevronDown,
   ChevronRight,
   FileText,
   Layers,
@@ -41,9 +41,12 @@ import { useUnlockStore } from "../stores/unlock";
 import { useUiStore } from "../stores/ui";
 import { PasswordDialog } from "../components/PasswordDialog";
 import { SortableVerticalList } from "../components/SortableVerticalList";
+import { EmptyState } from "../components/EmptyState";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { PageHeader } from "../components/PageHeader";
+import { TitleDialog } from "../components/TitleDialog";
 import { Button } from "../components/ui/button";
 import { Dialog, DialogContent } from "../components/ui/dialog";
-import { Input } from "../components/ui/input";
 import { shouldHandleItemDelete } from "../lib/keys";
 
 type DialogKind =
@@ -78,7 +81,6 @@ export default function NotebookDetail() {
 
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [dialog, setDialog] = useState<DialogKind>(null);
-  const [draft, setDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteSectionTarget, setDeleteSectionTarget] = useState<Section | null>(null);
   const [deletePageTarget, setDeletePageTarget] = useState<{ id: string; title: string } | null>(null);
@@ -133,7 +135,6 @@ export default function NotebookDetail() {
       if (pw && sec.isLocked) unlockStore.setSectionPassword(sec.id, pw);
       setExpanded((s) => new Set(s).add(sec.id));
       setDialog(null);
-      setDraft("");
     },
   });
 
@@ -143,7 +144,6 @@ export default function NotebookDetail() {
     onSuccess: (page, vars) => {
       invalidate();
       setDialog(null);
-      setDraft("");
       navigate(`/notebooks/${notebookId}/sections/${vars.section.id}/pages/${page.id}`, {
         state: { autoFocus: true },
       });
@@ -185,9 +185,8 @@ export default function NotebookDetail() {
   });
 
   const rename = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (title: string) => {
       if (!editTarget) return;
-      const title = editTarget.title.trim();
       if (editTarget.kind === "notebook") await renameNotebook(notebookId!, title);
       else if (editTarget.kind === "section") await renameSection(editTarget.section.id, title);
       else await renamePage(editTarget.id, title);
@@ -224,17 +223,16 @@ export default function NotebookDetail() {
       return;
     }
     setExpanded((s) => new Set(s).add(sec.id));
-    setDraft("");
     setDialog({ kind: "new-page", section: sec });
   }
 
   if (isLoading) {
-    return <p className="px-7 py-10 text-sm text-secondary">Loading…</p>;
+    return <p className="page max-w-3xl text-sm text-secondary">Loading…</p>;
   }
 
   if (!notebook) {
     return (
-      <div className="px-7 py-10 space-y-3">
+      <div className="page max-w-3xl space-y-3">
         <p className="text-sm text-secondary">Notebook not found.</p>
         <Link to="/notebooks" className="text-sm text-accent hover:underline">
           Back to notebooks
@@ -244,105 +242,96 @@ export default function NotebookDetail() {
   }
 
   const sealed = notebook.isLocked && !unlockedNotebooks[notebook.id];
-  const createError =
-    ((createSec.error || createPg.error) as any)?.response?.data?.error ??
-    (createSec.error || createPg.error ? "Couldn't create." : null);
-  const renameError =
-    (rename.error as any)?.response?.data?.error ?? (rename.error ? "Couldn't save." : null);
+  const sections = notebook.sections ?? [];
+  const pageCount = sections.reduce((n, s) => n + (s.pages ?? []).length, 0);
+  const headerActions = [
+    {
+      label: "Rename notebook",
+      icon: Pencil,
+      onClick: () => setEditTarget({ kind: "notebook", title: notebook.title }),
+    },
+    !notebook.isLocked && {
+      label: "Lock notebook",
+      icon: LockOpen,
+      onClick: () => setDialog({ kind: "lock-notebook" }),
+    },
+    notebook.isLocked &&
+      !sealed && {
+        label: "Re-lock for this session",
+        icon: Lock,
+        onClick: () =>
+          unlockStore.relockNotebook(
+            notebook.id,
+            sections.map((s) => s.id)
+          ),
+      },
+    notebook.isLocked && {
+      label: "Remove password",
+      icon: ShieldOff,
+      onClick: () => setDialog({ kind: "remove-lock-notebook" }),
+    },
+    !sealed && { label: "Graph", icon: Waypoints, onClick: () => navigate(`/notebooks/${notebook.id}/graph`) },
+    { label: "Delete notebook", icon: Trash2, onClick: () => setConfirmDelete(true) },
+  ].filter((a) => !!a);
 
   return (
-    <div className="w-full max-w-[1200px] mx-auto px-6 sm:px-10 lg:px-14 py-10 animate-rise-in">
-      <Link
-        to="/notebooks"
-        className="inline-flex items-center gap-1.5 text-xs text-secondary hover:text-accent mb-5"
-      >
-        <ArrowLeft size={12} /> All notebooks
+    <div className="page max-w-3xl animate-rise-in">
+      <Link to="/notebooks" className="link-quiet -ml-2.5 mb-3">
+        <ArrowLeft size={13} /> Notebooks
       </Link>
 
-      <div
-        className="flex flex-col items-center text-center gap-4 mb-6"
-        onMouseEnter={() => setActiveItem({ kind: "notebook" })}
-      >
-        <div className="min-w-0 w-full">
-          <h1 className="text-xl font-medium truncate">{notebook.title}</h1>
-          <p className="text-sm text-secondary mt-1">
-            {sealed
-              ? "Sealed — unlock to browse"
-              : `${(notebook.sections ?? []).length} sections · ${(notebook.sections ?? []).reduce((n, s) => n + (s.pages ?? []).length, 0)} pages`}
-          </p>
-        </div>
-        <div className="flex items-center justify-center gap-2 flex-wrap">
-          <Button
-            title="Rename notebook"
-            onClick={() => setEditTarget({ kind: "notebook", title: notebook.title })}
-          >
-            <Pencil size={14} />
-          </Button>
-          {!notebook.isLocked && (
-            <Button title="Lock notebook" onClick={() => setDialog({ kind: "lock-notebook" })} disabled={sealed}>
-              <LockOpen size={14} />
-            </Button>
-          )}
-          {notebook.isLocked && unlockedNotebooks[notebook.id] && (
-            <Button
-              title="Re-lock for this session"
-              onClick={() => unlockStore.relockNotebook(notebook.id, (notebook.sections ?? []).map((s) => s.id))}
+      <div onMouseEnter={() => setActiveItem({ kind: "notebook" })}>
+        <PageHeader
+          title={notebook.title}
+          subtitle={
+            sealed
+              ? "Sealed. Unlock to browse."
+              : `${sections.length} ${sections.length === 1 ? "section" : "sections"}, ${pageCount} ${pageCount === 1 ? "page" : "pages"}`
+          }
+        >
+          {headerActions.map(({ label, icon: Icon, onClick }) => (
+            <button
+              key={label}
+              type="button"
+              title={label}
+              aria-label={label}
+              onClick={onClick}
+              className="rounded-xl p-2.5 text-secondary hover:bg-accent-soft hover:text-primary"
             >
-              <Lock size={14} />
+              <Icon size={16} />
+            </button>
+          ))}
+          {!sealed && (
+            <Button variant="accent" className="ml-1.5" onClick={() => setDialog({ kind: "new-section" })}>
+              <Plus size={15} /> Section
             </Button>
           )}
-          {notebook.isLocked && (
-            <Button
-              title="Remove password"
-              onClick={() => setDialog({ kind: "remove-lock-notebook" })}
-            >
-              <ShieldOff size={14} />
-            </Button>
-          )}
-          <Button
-            title="Graph"
-            onClick={() => navigate(`/notebooks/${notebook.id}/graph`)}
-            disabled={sealed}
-          >
-            <Waypoints size={14} />
-          </Button>
-          <Button title="Delete notebook" onClick={() => setConfirmDelete(true)}>
-            <Trash2 size={14} />
-          </Button>
-          <Button variant="accent" onClick={() => setDialog({ kind: "new-section" })} disabled={sealed}>
-            <span className="inline-flex items-center gap-1.5">
-              <Plus size={14} /> Section
-            </span>
-          </Button>
-          <Link
-            to="/recycle-bin?tab=pages"
-            className="inline-flex items-center gap-1.5 rounded-full chip-idle px-3 py-1.5 text-xs font-semibold hover:text-primary"
-          >
-            <Trash2 size={13} />
-            Recycle bin
-          </Link>
-        </div>
+        </PageHeader>
       </div>
 
       {sealed ? (
-        <div className="rounded-2xl border border-border glass py-14 flex flex-col items-center gap-3">
-          <Lock size={22} className="text-secondary" />
-          <p className="text-sm text-secondary">This notebook is sealed.</p>
-          <Button variant="accent" onClick={() => setDialog({ kind: "unlock-notebook" })}>
-            Unlock
-          </Button>
-        </div>
+        <EmptyState
+          icon={Lock}
+          title="This notebook is sealed"
+          action={
+            <Button variant="accent" onClick={() => setDialog({ kind: "unlock-notebook" })}>
+              Unlock
+            </Button>
+          }
+        />
       ) : (
-        <div className="space-y-2">
-          {(notebook.sections ?? []).length === 0 && (
-            <p className="text-sm text-secondary py-8 text-center">
-              No sections yet — add one and start writing.
-            </p>
+        <>
+          {sections.length === 0 && (
+            <EmptyState
+              icon={Layers}
+              title="No sections yet"
+              subtitle="Sections group your pages. Add one and start writing."
+            />
           )}
           <SortableVerticalList
-            items={notebook.sections ?? []}
+            items={sections}
             enabled={true}
-            className="space-y-2"
+            className="divide-y divide-border/60"
             onReorder={async (ids) => {
               await reorderSections(notebook.id, ids);
               void queryClient.invalidateQueries({ queryKey: ["notebooks"] });
@@ -352,26 +341,29 @@ export default function NotebookDetail() {
             const open = expanded.has(sec.id) && !secSealed;
             return (
               <div
-                className="rounded-xl border border-border glass overflow-hidden"
                 onMouseEnter={() => setActiveItem({ kind: "section", section: sec })}
               >
                 <div
-                  className="group flex items-center gap-1 px-2 py-1.5 hover:bg-surface-2/60 transition-colors"
+                  className="group flex items-center gap-1 py-2"
                   onMouseEnter={() => setActiveItem({ kind: "section", section: sec })}
                 >
                   {grip}
                   <button
                     type="button"
-                    className="flex-1 flex items-center gap-2.5 px-1.5 py-1.5 text-left min-w-0"
+                    className="flex min-w-0 flex-1 items-center gap-3 px-1.5 py-2 text-left"
+                    aria-expanded={open}
                     onClick={() => toggleSection(sec)}
                   >
-                    {open ? (
-                      <ChevronDown size={15} className="text-secondary shrink-0" />
-                    ) : (
-                      <ChevronRight size={15} className="text-secondary shrink-0" />
-                    )}
-                    <Layers size={14} className="text-accent shrink-0" />
-                    <span className="text-sm font-medium flex-1 truncate">{sec.title}</span>
+                    <ChevronRight
+                      size={16}
+                      className={clsx(
+                        "shrink-0 text-secondary transition-transform duration-300",
+                        open && "rotate-90 text-accent"
+                      )}
+                    />
+                    <span className="flex-1 truncate text-base font-medium transition-colors group-hover:text-accent">
+                      {sec.title}
+                    </span>
                     {sec.isLocked && (
                       <Lock size={12} className={secSealed ? "text-secondary" : "text-accent"} />
                     )}
@@ -436,7 +428,7 @@ export default function NotebookDetail() {
                 </div>
 
                 {open && (
-                  <div className="border-t border-border px-3.5 py-2 space-y-0.5">
+                  <div className="ml-4 animate-rise-in border-l border-border pb-3 pl-5">
                     <SortableVerticalList
                       items={sec.pages ?? []}
                       enabled={true}
@@ -446,7 +438,7 @@ export default function NotebookDetail() {
                       }}
                       renderItem={(page, { grip: pageGrip }) => (
                       <div
-                        className="group/page flex items-center gap-1 rounded-md hover:bg-surface-2 transition-colors"
+                        className="group flex items-center gap-1 rounded-xl transition-colors hover:bg-accent-soft"
                         onMouseEnter={() => setActiveItem({ kind: "page", id: page.id, title: page.title })}
                       >
                         {pageGrip}
@@ -493,8 +485,7 @@ export default function NotebookDetail() {
                     />
                     <button
                       type="button"
-                      className="w-full flex items-center gap-2 rounded-md px-2 py-2 text-sm text-secondary
-                                 hover:text-accent transition-colors"
+                      className="flex w-full items-center gap-2 rounded-xl px-2 py-2 text-sm text-secondary hover:text-accent"
                       onClick={() => startNewPage(sec)}
                     >
                       <Plus size={13} /> New page
@@ -505,7 +496,7 @@ export default function NotebookDetail() {
             );
             }}
           />
-        </div>
+        </>
       )}
 
       <PasswordDialog
@@ -591,50 +582,23 @@ export default function NotebookDetail() {
         }}
       />
 
-      <Dialog
+      <TitleDialog
         open={dialog?.kind === "new-section" || dialog?.kind === "new-page"}
         onOpenChange={(o) => {
-          if (!o) {
-            setDialog(null);
-            setDraft("");
-            createSec.reset();
-            createPg.reset();
-          }
+          if (o) return;
+          setDialog(null);
+          createSec.reset();
+          createPg.reset();
         }}
-      >
-        <DialogContent
-          title={
-            dialog?.kind === "new-page"
-              ? `New page in "${dialog.section.title}"`
-              : "New section"
-          }
-        >
-          <div className="space-y-3">
-            <Input
-              autoFocus
-              placeholder="Title"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key !== "Enter" || !draft.trim()) return;
-                if (dialog?.kind === "new-section") createSec.mutate(draft.trim());
-                if (dialog?.kind === "new-page") createPg.mutate({ section: dialog.section, title: draft.trim() });
-              }}
-            />
-            {createError && <p className="text-sm text-danger text-center">{createError}</p>}
-            <Button
-              className="w-full"
-              disabled={!draft.trim() || createSec.isPending || createPg.isPending}
-              onClick={() => {
-                if (dialog?.kind === "new-section") createSec.mutate(draft.trim());
-                if (dialog?.kind === "new-page") createPg.mutate({ section: dialog.section, title: draft.trim() });
-              }}
-            >
-              {createSec.isPending || createPg.isPending ? "Creating…" : "Create"}
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
+        heading={dialog?.kind === "new-page" ? `New page in “${dialog.section.title}”` : "New section"}
+        submitLabel="Create"
+        busy={createSec.isPending || createPg.isPending}
+        error={createSec.error || createPg.error}
+        onSubmit={(title) => {
+          if (dialog?.kind === "new-section") createSec.mutate(title);
+          if (dialog?.kind === "new-page") createPg.mutate({ section: dialog.section, title });
+        }}
+      />
 
       <Dialog
         open={dialog?.kind === "move-page"}
@@ -656,7 +620,8 @@ export default function NotebookDetail() {
           {dialog?.kind === "move-page" && notebook && (
             <div className="space-y-3">
               <select
-                className="w-full rounded-lg border border-border bg-surface-1 px-3 py-2 text-sm text-primary"
+                className="field"
+                aria-label="Section"
                 value={moveSectionId}
                 onChange={(e) => setMoveSectionId(e.target.value)}
               >
@@ -670,11 +635,12 @@ export default function NotebookDetail() {
                   ))}
               </select>
               {(movePg.error as any)?.response?.data?.error && (
-                <p className="text-sm text-danger text-center">
+                <p className="text-sm text-danger">
                   {(movePg.error as any).response.data.error}
                 </p>
               )}
               <Button
+                variant="accent"
                 className="w-full"
                 disabled={!moveSectionId || movePg.isPending}
                 onClick={() =>
@@ -688,112 +654,46 @@ export default function NotebookDetail() {
         </DialogContent>
       </Dialog>
 
-      <Dialog open={editTarget !== null} onOpenChange={(o) => !o && setEditTarget(null)}>
-        <DialogContent
-          title={
-            editTarget?.kind === "page"
-              ? "Rename page"
-              : editTarget?.kind === "section"
-                ? "Rename section"
-                : "Rename notebook"
-          }
-        >
-          {editTarget && (
-            <div className="space-y-3">
-              <Input
-                autoFocus
-                placeholder="Title"
-                value={editTarget.title}
-                onChange={(e) => setEditTarget({ ...editTarget, title: e.target.value })}
-                className="text-center"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && editTarget.title.trim()) rename.mutate();
-                }}
-              />
-              {renameError && <p className="text-sm text-danger text-center">{renameError}</p>}
-              <div className="flex gap-2">
-                <Button className="flex-1" variant="ghost" onClick={() => setEditTarget(null)}>
-                  Cancel
-                </Button>
-                <Button
-                  className="flex-1"
-                  variant="accent"
-                  disabled={!editTarget.title.trim() || rename.isPending}
-                  onClick={() => rename.mutate()}
-                >
-                  {rename.isPending ? "Saving…" : "Save"}
-                </Button>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
+      <TitleDialog
+        open={editTarget !== null}
+        onOpenChange={(o) => {
+          if (o) return;
+          setEditTarget(null);
+          rename.reset();
+        }}
+        heading={`Rename ${editTarget?.kind ?? "notebook"}`}
+        initial={editTarget?.title}
+        submitLabel="Save"
+        busy={rename.isPending}
+        error={rename.error}
+        onSubmit={(title) => rename.mutate(title)}
+      />
 
-      <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <DialogContent title="Delete notebook">
-          <div className="space-y-3">
-            <p className="text-sm text-secondary">
-              Delete “{notebook.title}”? All sections and pages inside will be permanently removed.
-            </p>
-            <div className="flex gap-2">
-              <Button className="flex-1" variant="ghost" onClick={() => setConfirmDelete(false)}>
-                Cancel
-              </Button>
-              <Button
-                className="flex-1"
-                disabled={removeNotebook.isPending}
-                onClick={() => removeNotebook.mutate()}
-              >
-                <span className="text-danger">{removeNotebook.isPending ? "Deleting…" : "Delete"}</span>
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={deleteSectionTarget !== null} onOpenChange={(o) => !o && setDeleteSectionTarget(null)}>
-        <DialogContent title="Delete section">
-          <div className="space-y-3">
-            <p className="text-sm text-secondary">
-              Delete “{deleteSectionTarget?.title}”? All pages inside will be permanently removed.
-            </p>
-            <div className="flex gap-2">
-              <Button className="flex-1" variant="ghost" onClick={() => setDeleteSectionTarget(null)}>
-                Cancel
-              </Button>
-              <Button
-                className="flex-1"
-                disabled={removeSection.isPending}
-                onClick={() => deleteSectionTarget && removeSection.mutate(deleteSectionTarget.id)}
-              >
-                <span className="text-danger">{removeSection.isPending ? "Deleting…" : "Delete"}</span>
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={deletePageTarget !== null} onOpenChange={(o) => !o && setDeletePageTarget(null)}>
-        <DialogContent title="Move to recycle bin?">
-          <div className="space-y-3">
-            <p className="text-sm text-secondary">
-              Move “{deletePageTarget?.title}” to the recycle bin? You can restore it within 7 days.
-            </p>
-            <div className="flex gap-2">
-              <Button className="flex-1" variant="ghost" onClick={() => setDeletePageTarget(null)}>
-                Cancel
-              </Button>
-              <Button
-                className="flex-1"
-                disabled={removePage.isPending}
-                onClick={() => deletePageTarget && removePage.mutate(deletePageTarget.id)}
-              >
-                <span className="text-danger">{removePage.isPending ? "Moving…" : "Move"}</span>
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title="Delete notebook?"
+        message={`“${notebook.title}” and all its sections and pages will be permanently removed.`}
+        confirmBusy={removeNotebook.isPending}
+        onConfirm={() => removeNotebook.mutate()}
+      />
+      <ConfirmDialog
+        open={deleteSectionTarget !== null}
+        onOpenChange={(o) => !o && setDeleteSectionTarget(null)}
+        title="Delete section?"
+        message={`“${deleteSectionTarget?.title}” and all its pages will be permanently removed.`}
+        confirmBusy={removeSection.isPending}
+        onConfirm={() => deleteSectionTarget && removeSection.mutate(deleteSectionTarget.id)}
+      />
+      <ConfirmDialog
+        open={deletePageTarget !== null}
+        onOpenChange={(o) => !o && setDeletePageTarget(null)}
+        title="Move to recycle bin?"
+        message={`Move “${deletePageTarget?.title}” to the recycle bin? You can restore it within 7 days.`}
+        confirmLabel="Move"
+        confirmBusy={removePage.isPending}
+        onConfirm={() => deletePageTarget && removePage.mutate(deletePageTarget.id)}
+      />
     </div>
   );
 }

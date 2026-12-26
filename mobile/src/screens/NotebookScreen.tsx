@@ -37,7 +37,6 @@ import { ConfirmModal } from "../components/ConfirmModal";
 import { PromptModal } from "../components/PromptModal";
 import EmptyState from "../components/EmptyState";
 import { Fab, FabAction } from "../components/Fab";
-import { GlassCard } from "../components/GlassCard";
 import { truncateLabel, useLayout } from "../lib/layout";
 import { animateListChange } from "../lib/motion";
 import {
@@ -97,7 +96,6 @@ export default function NotebookScreen({ route, navigation }: any) {
   const hoverSlotRef = useRef<string | null>(null);
   const startPageX = useRef(0);
   const startPageY = useRef(0);
-  const containerX = useRef(0);
   const containerY = useRef(0);
   const rowRefs = useRef<Map<string, ViewType | null>>(new Map());
   const slotsRef = useRef<DragSlot[]>([]);
@@ -116,8 +114,7 @@ export default function NotebookScreen({ route, navigation }: any) {
   }, []);
 
   function measureContainer() {
-    contentRef.current?.measureInWindow((x, y) => {
-      if (typeof x === "number" && !isNaN(x)) containerX.current = x;
+    contentRef.current?.measureInWindow((_x, y) => {
       if (typeof y === "number" && !isNaN(y)) containerY.current = y;
     });
   }
@@ -126,14 +123,13 @@ export default function NotebookScreen({ route, navigation }: any) {
   function measureAllSlots() {
     contentRef.current?.measureInWindow((cx, cy) => {
       if (typeof cx !== "number" || typeof cy !== "number" || isNaN(cx) || isNaN(cy)) return;
-      containerX.current = cx;
       containerY.current = cy;
       const slots: DragSlot[] = [];
       let pending = 0;
       rowRefs.current.forEach((view, key) => {
         if (!view) return;
         pending++;
-        view.measureInWindow((x, y, _w, h) => {
+        view.measureInWindow((_x, y, _w, h) => {
           if (typeof y === "number" && !isNaN(y) && typeof h === "number") {
             slots.push({ slotKey: key, top: y - cy, height: h });
           }
@@ -154,7 +150,6 @@ export default function NotebookScreen({ route, navigation }: any) {
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     contentRef.current?.measureInWindow((cx, cy) => {
       if (typeof cx !== "number" || typeof cy !== "number" || isNaN(cx) || isNaN(cy)) return;
-      containerX.current = cx;
       containerY.current = cy;
       const view = rowRefs.current.get(slotKey);
       view?.measureInWindow((x, y, w, h) => {
@@ -259,9 +254,7 @@ export default function NotebookScreen({ route, navigation }: any) {
         }
         if (slotsRef.current.length === 0) measureAllSlots();
         const target = hitTestSlot(
-          pageX,
           pageY,
-          containerX.current,
           containerY.current,
           slotsRef.current,
           dragSlotRef.current

@@ -29,6 +29,7 @@ import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Dialog, DialogContent } from "../components/ui/dialog";
 import { SortableNotesSection } from "../components/SortableNotesSection";
 import { EmptyState } from "../components/EmptyState";
+import { PageHeader } from "../components/PageHeader";
 import { shouldHandleItemDelete } from "../lib/keys";
 import { downloadMarkdown, printHtml } from "../lib/export";
 
@@ -59,7 +60,7 @@ const PALETTE: Record<string, { bg: string; border: string }> = {
   },
 };
 
-export function getNoteGlassStyle(color?: string) {
+function getNoteGlassStyle(color?: string) {
   const c = color && PALETTE[color] ? PALETTE[color] : PALETTE.gray;
   return {
     backgroundColor: c.bg,
@@ -542,61 +543,52 @@ export default function QuickNotes() {
   }
 
   return (
-    <div className="w-full max-w-[1600px] mx-auto px-6 sm:px-10 lg:px-14 xl:px-16 py-10 pb-28">
-      {showArchived ? (
-        /* Minimalist Archive View: Clean header without clutter or duplicate buttons */
-        <div className="flex items-center justify-between max-w-4xl mx-auto mb-8 px-2">
-          <button
-            type="button"
-            onClick={() => setArchiveView(false)}
-            className="inline-flex items-center gap-2 rounded-xl border border-border/60 bg-surface-1 hover:bg-surface-2 px-3.5 py-2 text-xs font-medium text-secondary hover:text-primary transition-colors"
-          >
-            <ArrowLeft size={14} />
-            Back to Notes
-          </button>
-          <div className="flex items-center gap-3">
-            <span className="text-sm font-medium text-primary">
-              Archive {archivedCount > 0 ? `(${archivedCount})` : ""}
-            </span>
-            <div className="flex items-center gap-1.5 border-l border-border/60 pl-3">
-              <button
-                type="button"
-                disabled={createBlank.isPending}
-                onClick={() => createBlank.mutate("note")}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-surface-1 hover:bg-surface-2 px-2.5 py-1 text-xs font-medium text-secondary hover:text-primary transition-colors"
-              >
-                <StickyNote size={13} />
-                + Note
-              </button>
-              <button
-                type="button"
-                disabled={createBlank.isPending}
-                onClick={() => createBlank.mutate("list")}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-surface-1 hover:bg-surface-2 px-2.5 py-1 text-xs font-medium text-secondary hover:text-primary transition-colors"
-              >
-                <CheckSquare size={13} />
-                + List
-              </button>
-            </div>
-          </div>
-          <Link
-            to="/recycle-bin"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-border/40 bg-surface-1/60 hover:bg-surface-2 px-3 py-1.5 text-xs text-secondary hover:text-primary transition-colors"
-          >
-            <Trash2 size={13} />
-            Recycle bin
-          </Link>
-        </div>
-      ) : (
-        /* Google Keep Style Minimal "Take a note..." Bar with Translucent Glassmorphism */
-        <div className="max-w-2xl mx-auto mb-8">
-          {!takeNoteOpen ? (
-            <div
-              onClick={() => setTakeNoteOpen(true)}
-              className="flex items-center justify-between rounded-xl border border-border/80 glass hover:border-border px-4 py-3 shadow-sm cursor-pointer transition-colors"
+    <div className="page max-w-7xl animate-rise-in">
+      <PageHeader title={showArchived ? "Archive" : "Quick notes"}>
+        {showArchived ? (
+          <>
+            <button type="button" onClick={() => setArchiveView(false)} className="link-quiet">
+              <ArrowLeft size={14} /> Back to notes
+            </button>
+            <button
+              type="button"
+              disabled={createBlank.isPending}
+              onClick={() => createBlank.mutate("note")}
+              className="link-quiet"
             >
-              <span className="text-sm text-secondary/70 font-normal">Take a note…</span>
-              <div className="flex items-center gap-1 text-secondary" onClick={(e) => e.stopPropagation()}>
+              <StickyNote size={14} /> New note
+            </button>
+            <button
+              type="button"
+              disabled={createBlank.isPending}
+              onClick={() => createBlank.mutate("list")}
+              className="link-quiet"
+            >
+              <CheckSquare size={14} /> New list
+            </button>
+          </>
+        ) : (
+          <button type="button" onClick={() => setArchiveView(true)} className="link-quiet">
+            <Archive size={14} /> Archive {archivedCount || ""}
+          </button>
+        )}
+        <Link to="/recycle-bin" className="link-quiet">
+          <Trash2 size={14} /> Recycle bin
+        </Link>
+      </PageHeader>
+
+      {!showArchived && (
+        <div className="mb-8 max-w-2xl">
+          {!takeNoteOpen ? (
+            <div className="flex items-center justify-between rounded-2xl border border-border bg-surface-1/60 pr-2 hover:border-accent/50">
+              <button
+                type="button"
+                onClick={() => setTakeNoteOpen(true)}
+                className="flex-1 cursor-text px-4 py-3.5 text-left text-base text-secondary"
+              >
+                Take a note
+              </button>
+              <div className="flex items-center gap-1 text-secondary">
                 <button
                   type="button"
                   title="New list"
@@ -619,7 +611,8 @@ export default function QuickNotes() {
             </div>
           ) : (
             <div
-              className="rounded-2xl border p-4 shadow-md transition-all"
+              key="composer"
+              className="animate-rise-in rounded-2xl border p-4 shadow-md transition-colors"
               style={getNoteGlassStyle(draftColor)}
             >
               <textarea
@@ -662,24 +655,6 @@ export default function QuickNotes() {
             </div>
           )}
 
-          {/* Quick links to Archive and Recycle bin */}
-          <div className="flex items-center justify-center gap-2 mt-4">
-            <button
-              type="button"
-              onClick={() => setArchiveView(true)}
-              className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold chip-idle hover:text-primary transition-colors"
-            >
-              <Archive size={13} />
-              {`Archive${archivedCount ? ` (${archivedCount})` : ""}`}
-            </button>
-            <Link
-              to="/recycle-bin"
-              className="inline-flex items-center gap-1.5 rounded-full chip-idle px-3 py-1.5 text-xs font-semibold hover:text-primary transition-colors"
-            >
-              <Trash2 size={13} />
-              Recycle bin
-            </Link>
-          </div>
         </div>
       )}
 
@@ -688,19 +663,13 @@ export default function QuickNotes() {
           icon={StickyNote}
           title={showArchived ? "Nothing tucked away" : "Your pocket is empty"}
           subtitle={showArchived ? "Archived notes will land here." : "Jot something when it hits — notes or lists."}
-          className="mb-6 max-w-md mx-auto py-10"
+          className="mb-6"
         />
-      )}
-
-      {notes.length > 1 && !showArchived && !selecting && (
-        <p className="text-xs text-secondary text-center mb-4">
-          Hold a note to select — drag the grip to rearrange
-        </p>
       )}
 
       {pinned.length > 0 && (
         <>
-          <p className="section-label mb-2">Pinned</p>
+          <h2 className="section-label mb-3">Pinned</h2>
           <SortableNotesSection
             notes={pinned}
             enabled={!showArchived}
@@ -727,7 +696,7 @@ export default function QuickNotes() {
       )}
 
       {rest.length > 0 && pinned.length > 0 && (
-        <p className="section-label section-label-muted mb-2">Others</p>
+        <h2 className="section-label mb-3">Others</h2>
       )}
       {rest.length > 0 && (
         <SortableNotesSection
@@ -821,7 +790,7 @@ export default function QuickNotes() {
         >
           {editing && (
             <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
-              {/* Google Keep Header: Title + Star/Pin Icon */}
+              {/* Title and pin */}
               <div className="flex items-center justify-between gap-3 mb-2 shrink-0">
                 <input
                   autoFocus={!!editing.isNew}
@@ -955,7 +924,7 @@ export default function QuickNotes() {
                 )}
               </div>
 
-              {/* Google Keep Bottom Toolbar - Always pinned and visible */}
+              {/* Toolbar */}
               <div className="shrink-0 pt-3 flex items-center justify-between gap-3 border-t border-border/30 mt-auto">
                 <div className="flex items-center gap-1">
                   <div className="mr-2">
@@ -1074,8 +1043,8 @@ function NoteCard({
       onPointerCancel={clearHold}
       onPointerLeave={clearHold}
       className={clsx(
-        "relative rounded-xl border p-4 shadow-card transition-all duration-300 min-h-[72px] flex flex-col",
-        selected ? "border-accent ring-2 ring-accent" : "hover:shadow-pop hover:-translate-y-0.5"
+        "relative flex min-h-[72px] animate-rise-in flex-col rounded-2xl border p-4 transition-all duration-300",
+        selected ? "border-accent ring-2 ring-accent" : "hover:-translate-y-1 hover:shadow-pop"
       )}
       style={{
         ...getNoteGlassStyle(note.color),

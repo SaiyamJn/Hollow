@@ -1,20 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, MoreHorizontal, Plus, Repeat, Trash2 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Plus, Repeat } from "lucide-react";
 import clsx from "clsx";
-import { createTask, deleteTask, fetchTasks, updateTask, fetchTaskClasses, updateTaskClassesOrder, renameTaskClass, deleteTaskClass } from "../lib/api";
-import { optimisticTaskUpdate, reconcileTaskMutation } from "../lib/taskCache";
-import { dismissTaskNotification, requestReminderPermissionIfNeeded } from "../lib/notify";
+import { fetchTasks } from "../lib/api";
+import { useTaskMutations } from "../lib/useTaskMutations";
 import { Button } from "../components/ui/button";
-import { ConfirmDialog } from "../components/ConfirmDialog";
-import { Dialog, DialogContent } from "../components/ui/dialog";
-import { Input } from "../components/ui/input";
-import { DateTimePicker } from "../components/DateTimePicker";
-import type { Task, TaskRepeatRule } from "../lib/types";
-import { RepeatField, repeatPayload } from "../components/RepeatPanel";
-import { FocusField } from "../components/FocusField";
-import { GroupFilterBar, GroupSelector, ManageClassesDialog } from "../components/GroupSelector";
-import type { RepeatEnd } from "../lib/taskRepeat";
+import { Segmented } from "../components/Segmented";
+import { useTaskEditor } from "../components/TaskEditor";
+import { useTaskClasses } from "../components/useTaskClasses";
 import {
   FOCUS_DOT,
   FOCUS_META,
@@ -22,7 +15,6 @@ import {
   FOCUS_TEXT,
   formatTaskTime,
   normalizeFocus,
-  type TaskFocus,
 } from "../lib/taskFocus";
 import {
   addDays,
@@ -42,32 +34,17 @@ import {
 import { datedTasks, expandForRange, groupByDay, tasksOnDay, type CalendarTask } from "./taskIndex";
 
 type CalView = "month" | "schedule" | "week" | "day" | "agenda";
-type Draft = {
-  title: string;
-  description: string;
-  group: string;
-  due: Date | null;
-  focus: TaskFocus;
-  repeat: TaskRepeatRule | null;
-  repeatDays?: number[] | null;
-  repeatInterval?: number | null;
-  repeatEnd?: RepeatEnd | null;
-  repeatUntil?: Date | null;
-  repeatCount?: number | null;
-};
-type EditDraft = Draft & { id: string };
 
-const VIEWS: { id: CalView; label: string }[] = [
+const VIEWS = [
   { id: "month", label: "Month" },
   { id: "schedule", label: "Schedule" },
   { id: "week", label: "Week" },
   { id: "day", label: "Day" },
   { id: "agenda", label: "Agenda" },
-];
+] as const;
 
 /** TickTick-inspired month board + schedule / week / day / agenda. */
 export default function CalendarPage() {
-  const queryClient = useQueryClient();
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 60_000);
@@ -76,13 +53,9 @@ export default function CalendarPage() {
 
   const today = useMemo(() => startOfDay(new Date(nowMs)), [nowMs]);
   const [view, setView] = useState<CalView>("month");
-  const [menuOpen, setMenuOpen] = useState(false);
   const [cursor, setCursor] = useState(() => startOfMonth(new Date()));
   const [selected, setSelected] = useState(() => startOfDay(new Date()));
   const [expanded, setExpanded] = useState(false);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [editing, setEditing] = useState<EditDraft | null>(null);
-  const [confirmDeleteEdit, setConfirmDeleteEdit] = useState(false);
   const [dropKey, setDropKey] = useState<string | null>(null);
   const pullStartY = useRef<number | null>(null);
   const swipeStartX = useRef<number | null>(null);
@@ -100,46 +73,12 @@ export default function CalendarPage() {
     };
   }, [view]);
 
-  const [manageClassesOpen, setManageClassesOpen] = useState(false);
   const { data: tasks, isLoading } = useQuery({ queryKey: ["tasks"], queryFn: fetchTasks });
-  const { data: classesData } = useQuery({ queryKey: ["task-classes"], queryFn: fetchTaskClasses });
-  const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    void queryClient.invalidateQueries({ queryKey: ["task-classes"] });
-  };
+  const { classes, defaultClass, filtered, filterBar, selected: selectedClass } = useTaskClasses(tasks);
+  const { update } = useTaskMutations();
+  const editor = useTaskEditor({ groups: classes, defaultGroup: defaultClass });
 
-  const defaultClass = classesData?.defaultClass || "";
-
-  const availableGroups = useMemo(() => {
-    const configured = classesData?.classes ?? [];
-    const set = new Set<string>(configured);
-    const extra: string[] = [];
-    (tasks ?? []).forEach((t) => {
-      const g = t.group?.trim();
-      if (g && !set.has(g)) {
-        set.add(g);
-        extra.push(g);
-      }
-    });
-    return [...configured, ...extra];
-  }, [classesData, tasks]);
-
-  const [selectedGroup, setSelectedGroup] = useState<string>("All");
-
-  useEffect(() => {
-    if (selectedGroup !== "All" && !availableGroups.includes(selectedGroup)) {
-      setSelectedGroup("All");
-    }
-  }, [availableGroups, selectedGroup]);
-
-  const filteredTasks = useMemo(() => {
-    if (!tasks) return [];
-    if (selectedGroup === "All") return tasks;
-    const target = selectedGroup.toLowerCase();
-    return tasks.filter((t) => (t.group || "").trim().toLowerCase() === target);
-  }, [tasks, selectedGroup]);
-
-  const dated = useMemo(() => datedTasks(filteredTasks), [filteredTasks]);
+  const dated = useMemo(() => datedTasks(filtered), [filtered]);
   // Wide window so schedule indicators + agenda cover far-out repeats.
   const rangeStart = useMemo(() => addDays(startOfMonth(cursor), -40), [cursor]);
   const rangeEnd = useMemo(() => addDays(startOfMonth(addMonths(cursor, 12)), -1), [cursor]);
@@ -151,77 +90,6 @@ export default function CalendarPage() {
   const cells = useMemo(() => monthGrid(cursor), [cursor]);
 
   const weekStrip = useMemo(() => weekDays(selected), [selected]);
-
-  const create = useMutation({
-    mutationFn: createTask,
-    onSuccess: () => {
-      invalidate();
-      setDraft(null);
-    },
-  });
-  const update = useMutation({
-    mutationFn: ({
-      id,
-      patch,
-    }: {
-      id: string;
-      patch: {
-        title?: string;
-        description?: string;
-        group?: string;
-        done?: boolean;
-        dueAt?: string | null;
-        focus?: TaskFocus;
-        repeatRule?: TaskRepeatRule | null;
-        repeatDays?: number[] | null;
-        repeatInterval?: number | null;
-        repeatEnd?: RepeatEnd | null;
-        repeatUntil?: string | null;
-        repeatCount?: number | null;
-      };
-    }) => updateTask(id, patch),
-    onMutate: async ({ id, patch }) => {
-      if (id.startsWith("__pending__")) return { prev: undefined };
-      if (patch.done) dismissTaskNotification(id);
-      await queryClient.cancelQueries({ queryKey: ["tasks"] });
-      const prev = queryClient.getQueryData<Task[]>(["tasks"]);
-      queryClient.setQueryData<Task[]>(["tasks"], (old) => optimisticTaskUpdate(old, id, patch));
-      return { prev };
-    },
-    onError: (_e, _v, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(["tasks"], ctx.prev);
-    },
-    onSettled: () => {
-      invalidate();
-    },
-    onSuccess: (data) => {
-      queryClient.setQueryData<Task[]>(["tasks"], (old) => reconcileTaskMutation(old, data));
-      setEditing(null);
-    },
-  });
-  const remove = useMutation({
-    mutationFn: (id: string) => {
-      dismissTaskNotification(id);
-      return deleteTask(id);
-    },
-    onMutate: async (id) => {
-      await queryClient.cancelQueries({ queryKey: ["tasks"] });
-      const prev = queryClient.getQueryData<Task[]>(["tasks"]);
-      queryClient.setQueryData<Task[]>(["tasks"], (old) =>
-        (old ?? [])
-          .filter((t) => t.id !== id)
-          .map((t) => ({
-            ...t,
-            subtasks: t.subtasks?.filter((s) => s.id !== id),
-          }))
-      );
-      return { prev };
-    },
-    onError: (_e, _id, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(["tasks"], ctx.prev);
-    },
-    onSettled: invalidate,
-  });
 
   function shiftMonth(dir: -1 | 1) {
     const next = addMonths(cursor, dir);
@@ -259,6 +127,12 @@ export default function CalendarPage() {
     };
   }
 
+  function step(dir: -1 | 1) {
+    if (view === "day") selectDay(addDays(selected, dir));
+    else if (view === "week") selectDay(addDays(selected, 7 * dir));
+    else shiftMonth(dir);
+  }
+
   function jumpToday() {
     const t = startOfDay(new Date());
     setCursor(startOfMonth(t));
@@ -275,19 +149,7 @@ export default function CalendarPage() {
   }
 
   function openCreate(day: Date) {
-    setDraft({
-      title: "",
-      description: "",
-      group: selectedGroup !== "All" ? selectedGroup : defaultClass,
-      due: dateOnlyDue(day),
-      focus: "none",
-      repeat: null,
-      repeatDays: null,
-      repeatInterval: 1,
-      repeatEnd: null,
-      repeatUntil: null,
-      repeatCount: null,
-    });
+    editor.create({ group: selectedClass ?? defaultClass, due: dateOnlyDue(day) });
   }
 
   function onDragStart(e: React.DragEvent, task: CalendarTask) {
@@ -313,23 +175,9 @@ export default function CalendarPage() {
   }
 
   function beginEdit(t: CalendarTask) {
+    // Virtual occurrences edit the series they came from.
     const id = t.sourceId ?? t.id;
-    if (id.startsWith("__pending__")) return;
-    const seriesDue = t.dueAt ? new Date(t.dueAt) : t.due;
-    setEditing({
-      id,
-      title: t.title,
-      description: t.description ?? "",
-      group: t.group ?? "",
-      due: seriesDue,
-      focus: normalizeFocus(t.focus),
-      repeat: t.repeatRule ?? null,
-      repeatDays: t.repeatDays ?? null,
-      repeatInterval: t.repeatInterval ?? 1,
-      repeatEnd: t.repeatEnd ?? null,
-      repeatUntil: t.repeatUntil ? new Date(t.repeatUntil) : null,
-      repeatCount: t.repeatCount ?? null,
-    });
+    if (!id.startsWith("__pending__")) editor.edit(t, id);
   }
 
   function toggleTask(t: CalendarTask) {
@@ -338,7 +186,6 @@ export default function CalendarPage() {
       beginEdit(t);
       return;
     }
-    if (!t.done) dismissTaskNotification(t.id);
     update.mutate({ id: t.id, patch: { done: !t.done } });
   }
 
@@ -432,7 +279,7 @@ export default function CalendarPage() {
                 <button
                   type="button"
                   className={clsx(
-                    "h-3.5 w-3.5 shrink-0 rounded-[4px] border flex items-center justify-center transition-colors",
+                    "hidden h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors sm:flex",
                     t.virtual
                       ? "border-secondary/40 bg-surface-1/40 text-secondary"
                       : t.done
@@ -462,14 +309,14 @@ export default function CalendarPage() {
                 >
                   <span
                     className={clsx(
-                      "min-w-0 flex-1 text-[11px] text-primary truncate leading-tight font-medium pr-0.5",
+                      "min-w-0 flex-1 overflow-hidden whitespace-nowrap text-[11px] font-medium leading-tight text-primary sm:text-ellipsis sm:pr-0.5",
                       t.done && "line-through text-secondary"
                     )}
                   >
                     {t.title}
                   </span>
                   {time && (
-                    <span className={clsx("cal-pill-time", FOCUS_TEXT[focus])}>{time}</span>
+                    <span className={clsx("cal-pill-time hidden sm:inline", FOCUS_TEXT[focus])}>{time}</span>
                   )}
                 </button>
               </div>
@@ -533,84 +380,39 @@ export default function CalendarPage() {
   return (
     <div
       className={clsx(
-        "mx-auto px-4",
-        view === "month" ? "max-w-[1280px] pt-3 pb-2 cal-month-shell" : "max-w-2xl py-6 pb-28"
+        "mx-auto w-full px-4 sm:px-6",
+        view === "month" ? "max-w-7xl pt-4 pb-2 cal-month-shell" : "max-w-3xl pt-6 pb-10"
       )}
     >
-      <div className="flex items-center gap-1 mb-2 shrink-0">
-        {view !== "agenda" && (
-          <button
-            type="button"
-            onClick={() => {
-              if (view === "day") selectDay(addDays(selected, -1));
-              else if (view === "week") selectDay(addDays(selected, -7));
-              else shiftMonth(-1);
-            }}
-            className="p-1.5 rounded-lg hover:bg-surface-2 text-primary"
-          >
-            <ChevronLeft size={20} />
+      <div className="mb-3 flex shrink-0 flex-wrap items-center gap-x-4 gap-y-3">
+        <h1 className="text-2xl font-medium tracking-tight sm:text-3xl">{headerTitle}</h1>
+        <div className="mr-auto flex items-center">
+          {view !== "agenda" && (
+            <button type="button" aria-label="Previous" onClick={() => step(-1)} className="nav-step">
+              <ChevronLeft size={18} />
+            </button>
+          )}
+          <button type="button" onClick={jumpToday} className="nav-step px-2.5 text-xs font-medium">
+            Today
           </button>
-        )}
-        <button type="button" onClick={jumpToday} className="flex-1 text-center text-lg font-medium text-primary truncate">
-          {headerTitle}
-        </button>
-        {view !== "agenda" && (
-          <button
-            type="button"
-            onClick={() => {
-              if (view === "day") selectDay(addDays(selected, 1));
-              else if (view === "week") selectDay(addDays(selected, 7));
-              else shiftMonth(1);
-            }}
-            className="p-1.5 rounded-lg hover:bg-surface-2 text-primary"
-          >
-            <ChevronRight size={20} />
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={jumpToday}
-          className="ml-1 px-2.5 py-1 rounded-full text-xs font-semibold border border-accent text-accent bg-accent-soft/40 hover:bg-accent-soft transition-colors"
-        >
-          Today
-        </button>
-        <div className="relative">
-          <button type="button" onClick={() => setMenuOpen((v) => !v)} className="p-1.5 rounded-lg hover:bg-surface-2 text-secondary">
-            <MoreHorizontal size={18} />
-          </button>
-          {menuOpen && (
-            <div className="absolute right-0 top-9 z-20 w-40 rounded-xl border border-border glass-strong p-1.5 shadow-lg">
-              {VIEWS.map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => {
-                    setView(v.id);
-                    setMenuOpen(false);
-                    if (v.id === "schedule") setExpanded(false);
-                  }}
-                  className={clsx(
-                    "w-full text-left px-3 py-2 rounded-lg text-sm",
-                    view === v.id ? "bg-accent-soft text-accent font-medium" : "text-primary hover:bg-surface-2"
-                  )}
-                >
-                  {v.label}
-                </button>
-              ))}
-            </div>
+          {view !== "agenda" && (
+            <button type="button" aria-label="Next" onClick={() => step(1)} className="nav-step">
+              <ChevronRight size={18} />
+            </button>
           )}
         </div>
+        <Segmented
+          label="Calendar view"
+          options={VIEWS}
+          value={view}
+          onChange={(next) => {
+            setView(next);
+            if (next === "schedule") setExpanded(false);
+          }}
+        />
       </div>
 
-      {/* Group / Class filter */}
-      <GroupFilterBar
-        groups={availableGroups}
-        selected={selectedGroup}
-        onSelect={setSelectedGroup}
-        onManage={() => setManageClassesOpen(true)}
-        defaultGroup={defaultClass}
-        className="mb-3"
-      />
+      <div className="mb-3 shrink-0">{filterBar}</div>
 
       {isLoading && !tasks ? (
         <p className="text-sm text-secondary text-center py-16">Loading…</p>
@@ -629,7 +431,7 @@ export default function CalendarPage() {
               </div>
             ))}
           </div>
-          <div className="cal-month-grid">{cells.map((day) => renderMonthCell(day))}</div>
+          <div key={dayKey(cursor)} className="cal-month-grid animate-rise-in">{cells.map((day) => renderMonthCell(day))}</div>
         </div>
       ) : view === "schedule" ? (
         <>
@@ -713,9 +515,6 @@ export default function CalendarPage() {
                 data-day-empty
                 className="w-full py-10 flex flex-col items-center gap-3 text-secondary select-none"
               >
-                <span className="inline-flex h-12 w-12 items-center justify-center rounded-full bg-accent-soft text-accent text-xl">
-                  ✦
-                </span>
                 <span className="text-sm font-semibold text-primary">Nothing planned</span>
                 <span className="text-xs text-center px-4">
                   {expanded
@@ -884,210 +683,7 @@ export default function CalendarPage() {
         </div>
       )}
 
-      <Dialog open={draft !== null} onOpenChange={(o) => !o && setDraft(null)}>
-        <DialogContent title="New task" className="max-w-md">
-          {draft && (
-            <div className="space-y-3">
-              <Input
-                autoFocus
-                placeholder="What's the plan?"
-                value={draft.title}
-                onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-              />
-              <textarea
-                className="w-full rounded-lg border border-border glass-input px-3 py-2 text-sm text-primary placeholder:text-secondary focus:outline-none focus:border-accent resize-none min-h-[72px] max-h-[40vh] overflow-y-auto"
-                placeholder="A little context, if you like"
-                value={draft.description}
-                onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-              />
-              <GroupSelector
-                value={draft.group}
-                onChange={(group) => setDraft({ ...draft, group })}
-                availableGroups={availableGroups}
-                defaultGroup={defaultClass}
-              />
-              <DateTimePicker
-                value={draft.due}
-                onChange={(due) =>
-                  setDraft({
-                    ...draft,
-                    due,
-                    ...(due
-                      ? {}
-                      : {
-                          repeat: null,
-                          repeatDays: null,
-                          repeatInterval: 1,
-                          repeatEnd: null,
-                          repeatUntil: null,
-                          repeatCount: null,
-                        }),
-                  })
-                }
-              />
-              {draft.due ? (
-                <RepeatField
-                  due={draft.due}
-                  value={draft}
-                  onChange={(next) => setDraft({ ...draft, ...next })}
-                />
-              ) : (
-                <RepeatField due={null} value={draft} onChange={() => {}} disabled />
-              )}
-              <FocusField value={draft.focus} onChange={(focus) => setDraft({ ...draft, focus })} />
-              <div className="flex gap-2">
-                <Button className="flex-1" variant="ghost" onClick={() => setDraft(null)}>
-                  Cancel
-                </Button>
-                <Button
-                  className="flex-1"
-                  variant="accent"
-                  disabled={!draft.title.trim() || create.isPending}
-                  onClick={() => {
-                    if (draft.due) requestReminderPermissionIfNeeded();
-                    create.mutate({
-                      title: draft.title.trim(),
-                      description: draft.description.trim() || undefined,
-                      group: draft.group.trim(),
-                      dueAt: draft.due ? draft.due.toISOString() : undefined,
-                      focus: draft.focus,
-                      ...repeatPayload(draft),
-                    });
-                  }}
-                >
-                  {create.isPending ? "Adding…" : "Add task"}
-                </Button>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
-        <DialogContent title="Edit task" className="max-w-md">
-          {editing && (
-            <div className="space-y-3">
-              <Input value={editing.title} onChange={(e) => setEditing({ ...editing, title: e.target.value })} />
-              <textarea
-                className="w-full rounded-lg border border-border glass-input px-3 py-2 text-sm text-primary focus:outline-none focus:border-accent resize-none min-h-[72px] max-h-[40vh] overflow-y-auto"
-                value={editing.description}
-                onChange={(e) => setEditing({ ...editing, description: e.target.value })}
-              />
-              <GroupSelector
-                value={editing.group}
-                onChange={(group) => setEditing({ ...editing, group })}
-                availableGroups={availableGroups}
-                defaultGroup={defaultClass}
-              />
-              <DateTimePicker
-                value={editing.due}
-                onChange={(due) =>
-                  setEditing({
-                    ...editing,
-                    due,
-                    ...(due
-                      ? {}
-                      : {
-                          repeat: null,
-                          repeatDays: null,
-                          repeatInterval: 1,
-                          repeatEnd: null,
-                          repeatUntil: null,
-                          repeatCount: null,
-                        }),
-                  })
-                }
-              />
-              {editing.due ? (
-                <RepeatField
-                  due={editing.due}
-                  value={editing}
-                  onChange={(next) => setEditing({ ...editing, ...next })}
-                />
-              ) : (
-                <RepeatField due={null} value={editing} onChange={() => {}} disabled />
-              )}
-              <FocusField
-                value={editing.focus}
-                onChange={(focus) => setEditing({ ...editing, focus })}
-              />
-              <div className="flex items-center gap-1.5 pt-1">
-                <button
-                  type="button"
-                  title="Delete task"
-                  className="p-1.5 rounded-md text-secondary hover:text-danger transition-colors"
-                  onClick={() => setConfirmDeleteEdit(true)}
-                >
-                  <Trash2 size={14} />
-                </button>
-                <span className="flex-1" />
-                <Button className="flex-1 max-w-[10rem]" variant="ghost" onClick={() => setEditing(null)}>
-                  Cancel
-                </Button>
-                <Button
-                  className="flex-1"
-                  variant="accent"
-                  disabled={!editing.title.trim() || update.isPending}
-                  onClick={() => {
-                    if (editing.due) requestReminderPermissionIfNeeded();
-                    update.mutate({
-                      id: editing.id,
-                      patch: {
-                        title: editing.title.trim(),
-                        description: editing.description.trim(),
-                        group: editing.group.trim(),
-                        dueAt: editing.due ? editing.due.toISOString() : null,
-                        focus: editing.focus,
-                        ...repeatPayload(editing),
-                      },
-                    });
-                  }}
-                >
-                  {update.isPending ? "Saving…" : "Save"}
-                </Button>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      <ConfirmDialog
-        open={confirmDeleteEdit}
-        onOpenChange={setConfirmDeleteEdit}
-        title="Move to recycle bin?"
-        message={`Move "${editing?.title ?? ""}" to the recycle bin? You can restore it within 7 days.`}
-        confirmLabel="Move"
-        onConfirm={() => {
-          if (!editing) return;
-          remove.mutate(editing.id);
-          setConfirmDeleteEdit(false);
-          setEditing(null);
-        }}
-      />
-
-      {/* ── Manage classes dialog ───────────────────────────────── */}
-      <ManageClassesDialog
-        open={manageClassesOpen}
-        onOpenChange={setManageClassesOpen}
-        classes={availableGroups}
-        defaultClass={defaultClass}
-        onSaveOrder={async (newOrder, newDef) => {
-          await updateTaskClassesOrder(newOrder, newDef);
-          void queryClient.invalidateQueries({ queryKey: ["task-classes"] });
-        }}
-        onRenameClass={async (oldName, newName) => {
-          await renameTaskClass(oldName, newName);
-          void queryClient.invalidateQueries({ queryKey: ["task-classes"] });
-          void queryClient.invalidateQueries({ queryKey: ["tasks"] });
-          if (selectedGroup === oldName) setSelectedGroup(newName);
-        }}
-        onDeleteClass={async (name) => {
-          await deleteTaskClass(name);
-          void queryClient.invalidateQueries({ queryKey: ["task-classes"] });
-          void queryClient.invalidateQueries({ queryKey: ["tasks"] });
-          if (selectedGroup === name) setSelectedGroup("All");
-        }}
-      />
+      {editor.dialog}
     </div>
   );
 }

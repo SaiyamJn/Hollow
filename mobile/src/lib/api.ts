@@ -138,16 +138,6 @@ export function getApiToken(): string | null {
   return authToken;
 }
 
-let onUnauthorized: (() => void) | null = null;
-export function setOnUnauthorized(cb: (() => void) | null) {
-  onUnauthorized = cb;
-}
-
-export const SESSION_ENDED = new Set([
-  "Invalid or expired token",
-  "Session ended. Please sign in again.",
-]);
-
 api.interceptors.request.use((config) => {
   if (authToken) config.headers.Authorization = `Bearer ${authToken}`;
   config.headers["X-Timezone-Offset"] = String(-new Date().getTimezoneOffset());
@@ -191,12 +181,6 @@ async function replayQueue() {
 }
 
 api.interceptors.response.use(undefined, async (error: AxiosError) => {
-  const status = error.response?.status;
-  const message = (error.response?.data as { error?: string } | undefined)?.error;
-  if (status === 401 && typeof message === "string" && SESSION_ENDED.has(message)) {
-    onUnauthorized?.();
-  }
-
   const config = error.config;
   const isNetworkError = !error.response;
   const isWrite = config?.method && config.method.toLowerCase() !== "get";

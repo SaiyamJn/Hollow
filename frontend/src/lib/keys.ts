@@ -5,7 +5,8 @@ export function isTypingTarget(target: EventTarget | null) {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
-function hasOpenDialog() {
+/** True while a modal is on screen (checked in capture, before Radix dismisses it). */
+export function hasOpenDialog() {
   return !!(
     document.querySelector("[data-hollow-dialog]") ||
     document.querySelector('[role="dialog"][data-state="open"]') ||

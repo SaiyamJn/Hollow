@@ -7,7 +7,7 @@ import AdminLogin from "./pages/AdminLogin";
 import AppShell from "./pages/AppShell";
 import Home from "./pages/Home";
 
-// Heavy routes stay out of the initial JS bundle (BlockNote, xyflow, etc.).
+// Heavy routes stay out of the initial JS bundle (BlockNote, three.js, etc.).
 const Notebooks = lazy(() => import("./pages/Notebooks"));
 const NotebookDetail = lazy(() => import("./pages/NotebookDetail"));
 const PageEditor = lazy(() => import("./pages/PageEditor"));

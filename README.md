@@ -5,7 +5,7 @@ Notes, notebooks, tasks, and quick capture — web + mobile, with a Node/Prisma 
 ## Stack
 
 - **backend** — Express, Prisma, PostgreSQL, Redis, Socket.io
-- **frontend** — React, Vite, Tailwind
+- **frontend** — React, Vite, Tailwind, three.js
 - **mobile** — Expo (SDK 54)
 
 ## Production deploy

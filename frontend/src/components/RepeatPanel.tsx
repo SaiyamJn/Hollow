@@ -23,15 +23,7 @@ export type RepeatDraft = {
   repeatCount?: number | null;
 };
 
-export function repeatPayload(draft: {
-  due: Date | null;
-  repeat: TaskRepeatRule | null;
-  repeatDays?: number[] | null;
-  repeatInterval?: number | null;
-  repeatEnd?: RepeatEnd | null;
-  repeatUntil?: Date | null;
-  repeatCount?: number | null;
-}) {
+export function repeatPayload(draft: RepeatDraft & { due: Date | null }) {
   if (!draft.due || !draft.repeat) {
     return {
       repeatRule: null as TaskRepeatRule | null,

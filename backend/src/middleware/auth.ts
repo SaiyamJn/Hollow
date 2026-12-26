@@ -11,7 +11,7 @@ export interface AuthedRequest extends Request {
   sessionId?: string;
 }
 
-export type JwtPayload = {
+type JwtPayload = {
   userId: string;
   sid?: string;
 };

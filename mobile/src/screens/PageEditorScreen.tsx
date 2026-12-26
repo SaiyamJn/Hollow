@@ -173,7 +173,6 @@ function PageEditorInner({ route, navigation }: any) {
   const { stackBottomClearance, insets } = useLayout();
 
   const [text, setText] = useState<string | null>(null);
-  const [wasRich, setWasRich] = useState(false);
   const [saveState, setSaveState] = useState<"saved" | "saving" | "error" | "queued">("saved");
   const [unlockVisible, setUnlockVisible] = useState(false);
   const [actionsMenuVisible, setActionsMenuVisible] = useState(false);
@@ -211,7 +210,6 @@ function PageEditorInner({ route, navigation }: any) {
       const body = contentToText(page.content);
       setText(body);
       textRef.current = body;
-      setWasRich(isRichContent(page.content));
       restoredScrollRef.current = false;
       if (pageId) {
         void loadPagePosition(pageId)

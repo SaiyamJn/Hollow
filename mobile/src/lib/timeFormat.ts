@@ -1,6 +1,6 @@
 /** Clock display: 24h by default; 12h only when the device locale prefers it. */
 
-export function prefers12HourClock(): boolean {
+function prefers12HourClock(): boolean {
   try {
     return new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12 === true;
   } catch {

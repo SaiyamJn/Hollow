@@ -8,32 +8,16 @@ import { useAuthStore } from "../stores/auth";
 import { useUnlockStore } from "../stores/unlock";
 import { useUiStore } from "../stores/ui";
 import { disconnectSocket, getSocket } from "../lib/socket";
-import { fetchNotebooks, fetchTasks, logoutAuthSession, openDailyNote, initOfflineSync } from "../lib/api";
+import { fetchNotebooks, fetchTasks, logoutAuthSession, initOfflineSync } from "../lib/api";
 import { subscribeOfflineStatus } from "../lib/offlineQueue";
 import { dismissTaskNotification, notifyDueTasks } from "../lib/notify";
 import { TaskReminderDialog } from "../components/TaskReminderDialog";
+import { hasOpenDialog, isTypingTarget } from "../lib/keys";
+import { useDailyNote } from "../lib/useDailyNote";
 import { formatCombo, matchesCombo, useKeybindsStore, type KeybindId } from "../lib/keybinds";
-import { Sidebar } from "../components/Sidebar";
+import { Dock } from "../components/Dock";
 import { CommandPalette } from "../components/CommandPalette";
-import { QuickCreate } from "../components/QuickCreate";
 import { BrandMark } from "../components/BrandMark";
-import { Button } from "../components/ui/button";
-
-function isTypingTarget(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
-}
-
-/** True while a modal/dialog is on screen (checked in capture, before Radix dismisses it). */
-function hasOpenDialog() {
-  return !!(
-    document.querySelector("[data-hollow-dialog]") ||
-    document.querySelector('[role="dialog"][data-state="open"]') ||
-    document.querySelector('[role="alertdialog"][data-state="open"]') ||
-    document.querySelector('[aria-modal="true"]')
-  );
-}
 
 /** Notebook hierarchy: page/graph → notebook → list. (List does not jump to home.) */
 function notebookBackPath(pathname: string): string | null {
@@ -57,6 +41,7 @@ export default function AppShell() {
   const setFocusMode = useUiStore((s) => s.setFocusMode);
   const setPaletteOpen = useUiStore((s) => s.setPaletteOpen);
   const binds = useKeybindsStore((s) => s.binds);
+  const { mutate: openDaily } = useDailyNote();
 
   const [offlineInfo, setOfflineInfo] = useState<{ isOnline: boolean; pendingCount: number; isSyncing: boolean }>({
     isOnline: typeof navigator !== "undefined" ? navigator.onLine : true,
@@ -145,16 +130,6 @@ export default function AppShell() {
   }, [queryClient]);
 
   useEffect(() => {
-    async function openDaily() {
-      try {
-        const note = await openDailyNote();
-        queryClient.invalidateQueries({ queryKey: ["notebooks"] });
-        navigate(`/notebooks/${note.notebookId}/sections/${note.sectionId}/pages/${note.id}`);
-      } catch {
-        // ignore
-      }
-    }
-
     async function openGraph() {
       const active = useUiStore.getState().activeNotebookId;
       if (active) {
@@ -175,7 +150,7 @@ export default function AppShell() {
       notebooks: () => navigate("/notebooks"),
       tasks: () => navigate("/tasks"),
       quickNotes: () => navigate("/quick-notes"),
-      daily: () => void openDaily(),
+      daily: () => openDaily(),
       graph: () => void openGraph(),
       settings: () => navigate("/settings"),
       focus: () => setFocusMode(!useUiStore.getState().focusMode),
@@ -249,7 +224,7 @@ export default function AppShell() {
     // Capture so we see dialogs before Radix unmounts them on Esc.
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [navigate, location.pathname, queryClient, setFocusMode, setPaletteOpen, toggle, binds]);
+  }, [navigate, location.pathname, queryClient, setFocusMode, setPaletteOpen, toggle, binds, openDaily]);
 
   async function onLogout() {
     try {
@@ -263,107 +238,87 @@ export default function AppShell() {
     navigate("/login", { replace: true });
   }
 
+  const { isOnline, isSyncing, pendingCount } = offlineInfo;
+  const headerActions = [
+    { label: `Toggle theme (${formatCombo(binds.theme)})`, icon: theme === "dark" ? Sun : Moon, onClick: toggle },
+    {
+      label: `Settings (${formatCombo(binds.settings)})`,
+      icon: SettingsIcon,
+      onClick: () => navigate("/settings"),
+    },
+    { label: "Log out", icon: LogOut, onClick: onLogout },
+  ];
+
   return (
     <div className="app-shell flex flex-col text-primary">
-      <div className="flex-1 flex flex-col min-h-0 min-w-0 relative">
-        {!focusMode && (
-          <header className="shrink-0 z-20 h-12 glass-strong border-b border-border flex items-center justify-between px-3">
-            <div className="flex items-center gap-3">
+      {!focusMode && (
+        <header className="z-20 grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 sm:px-6">
+          <button type="button" aria-label="Hollow home" onClick={() => navigate("/")} className="justify-self-start">
+            <BrandMark size="sm" wordmark />
+          </button>
+          <button
+            type="button"
+            className="flex items-center gap-2.5 rounded-full border border-border px-3.5 py-1.5 text-xs text-secondary
+                       hover:border-accent/50 hover:text-primary sm:w-72"
+            onClick={() => setPaletteOpen(true)}
+          >
+            <Search size={14} className="text-accent" />
+            <span className="flex-1 text-left">
+              Search<span className="hidden sm:inline"> or jump to…</span>
+            </span>
+            <kbd className="hidden text-[10px] sm:inline">{formatCombo(binds.palette)}</kbd>
+          </button>
+          <div className="flex items-center justify-self-end">
+            {(!isOnline || pendingCount > 0 || isSyncing) && (
+              <span
+                role="status"
+                className={clsx("status-chip mr-1.5", isOnline ? "status-chip-accent" : "status-chip-warn")}
+                title={
+                  !isOnline
+                    ? `Offline: ${pendingCount} change(s) saved on this device`
+                    : isSyncing
+                      ? "Sending saved changes to the server"
+                      : `${pendingCount} change(s) waiting to sync`
+                }
+              >
+                {isOnline ? <RefreshCw size={12} className={clsx(isSyncing && "animate-spin")} /> : <WifiOff size={12} />}
+                <span className="hidden sm:inline">
+                  {!isOnline ? "Offline" : isSyncing ? "Syncing" : "Queued"}
+                </span>
+                {pendingCount > 0 && pendingCount}
+              </span>
+            )}
+            {headerActions.map(({ label, icon: Icon, onClick }) => (
               <button
+                key={label}
                 type="button"
-                title="Hollow"
-                onClick={() => navigate("/")}
-                className="flex items-center pl-0.5"
+                title={label}
+                aria-label={label}
+                onClick={onClick}
+                className="rounded-full p-2 text-secondary hover:bg-accent-soft hover:text-primary"
               >
-                <BrandMark size="sm" wordmark />
+                <Icon size={16} />
               </button>
-              <button
-                className="flex items-center gap-2 rounded-xl border border-border glass-input px-3 py-1.5 text-xs
-                           text-secondary hover:text-primary hover:border-accent/40 transition-colors"
-                onClick={() => setPaletteOpen(true)}
-              >
-                <Search size={13} className="text-accent" />
-                <span>Search or jump to…</span>
-                <kbd className="border border-border rounded-md px-1.5 py-px text-[10px] bg-surface-2/60 text-secondary">
-                  {formatCombo(binds.palette)}
-                </kbd>
-              </button>
-            </div>
-            <div className="flex items-center gap-2">
-              {(!offlineInfo.isOnline || offlineInfo.pendingCount > 0 || offlineInfo.isSyncing) && (
-                <div
-                  className={clsx(
-                    "flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-all",
-                    !offlineInfo.isOnline
-                      ? "bg-amber-500/15 border-amber-500/30 text-amber-600 dark:text-amber-400"
-                      : offlineInfo.isSyncing
-                      ? "bg-sky-500/15 border-sky-500/30 text-sky-600 dark:text-sky-400"
-                      : "bg-emerald-500/15 border-emerald-500/30 text-emerald-600 dark:text-emerald-400"
-                  )}
-                  title={
-                    !offlineInfo.isOnline
-                      ? `Offline mode: ${offlineInfo.pendingCount} action(s) queued locally`
-                      : offlineInfo.isSyncing
-                      ? "Syncing queued changes to server..."
-                      : `${offlineInfo.pendingCount} action(s) queued`
-                  }
-                >
-                  {!offlineInfo.isOnline ? (
-                    <WifiOff size={13} className="animate-pulse" />
-                  ) : offlineInfo.isSyncing ? (
-                    <RefreshCw size={13} className="animate-spin" />
-                  ) : (
-                    <RefreshCw size={13} />
-                  )}
-                  <span>
-                    {!offlineInfo.isOnline
-                      ? offlineInfo.pendingCount > 0
-                        ? `Offline (${offlineInfo.pendingCount})`
-                        : "Offline"
-                      : offlineInfo.isSyncing
-                      ? "Syncing…"
-                      : `${offlineInfo.pendingCount} queued`}
-                  </span>
-                </div>
-              )}
-              <div className="flex items-center gap-1">
-                <Button variant="ghost" onClick={toggle} title={`Toggle theme (${formatCombo(binds.theme)})`}>
-                  {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
-                </Button>
-                <Button
-                  variant="ghost"
-                  onClick={() => navigate("/settings")}
-                  title={`Settings (${formatCombo(binds.settings)})`}
-                >
-                  <SettingsIcon size={16} />
-                </Button>
-                <Button variant="ghost" onClick={onLogout} title="Log out">
-                  <LogOut size={16} />
-                </Button>
-              </div>
-            </div>
-          </header>
-        )}
-        <main
-          className={clsx(
-            "flex-1 min-h-0 overflow-y-auto overscroll-none",
-            !focusMode && "pb-28"
-          )}
-        >
-          <Outlet />
-        </main>
-      </div>
-      {!focusMode && <Sidebar />}
-      {!focusMode && <QuickCreate />}
-      {focusMode && (
+            ))}
+          </div>
+        </header>
+      )}
+      <main className={clsx("relative min-h-0 flex-1 overflow-y-auto overscroll-none", !focusMode && "pb-28")}>
+        <Outlet />
+      </main>
+      {focusMode ? (
         <button
+          type="button"
           title={`Exit focus mode (${formatCombo(binds.escape)})`}
-          className="fixed bottom-5 right-5 z-40 rounded-full border border-border glass p-2.5
-                     text-secondary hover:text-primary shadow-card transition-colors animate-fade-in"
+          aria-label="Exit focus mode"
+          className="glass fixed bottom-5 right-5 z-40 animate-fade-in rounded-full border border-border p-2.5
+                     text-secondary hover:text-primary"
           onClick={() => setFocusMode(false)}
         >
           <Minimize2 size={15} />
         </button>
+      ) : (
+        <Dock />
       )}
       <CommandPalette />
       <TaskReminderDialog />

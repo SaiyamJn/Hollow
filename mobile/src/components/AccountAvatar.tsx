@@ -1,6 +1,6 @@
 import { Text, View } from "react-native";
 
-export function initialsFromName(name?: string | null) {
+function initialsFromName(name?: string | null) {
   const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
   const first = parts[0][0] ?? "";

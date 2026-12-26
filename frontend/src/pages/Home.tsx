@@ -1,42 +1,32 @@
 import { KeyboardEvent, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Book,
-  CalendarDays,
-  CheckSquare,
-  FileText,
-  Lock,
-  NotebookPen,
-  Send,
-  Square,
-  Star,
-  StickyNote,
-  Waypoints,
-} from "lucide-react";
+import { ArrowUp, CalendarDays, Lock, NotebookPen, Star } from "lucide-react";
 import clsx from "clsx";
 import {
   createQuickNote,
   fetchNotebooks,
   fetchRecentPages,
   fetchTasks,
-  openDailyNote,
   unlockNotebook,
   unlockSection,
-  updateTask,
 } from "../lib/api";
-import { dismissTaskNotification } from "../lib/notify";
-import { optimisticTaskUpdate, reconcileTaskMutation } from "../lib/taskCache";
 import type { RecentPage, Task } from "../lib/types";
 import { useAuthStore } from "../stores/auth";
 import { useUnlockStore } from "../stores/unlock";
-import { useUiStore } from "../stores/ui";
-import { formatCombo, useKeybindsStore, type KeybindId } from "../lib/keybinds";
-import { StatusChip } from "../components/StatusChip";
-import { Button } from "../components/ui/button";
+import { Checkbox } from "../components/Checkbox";
+import { EmptyState } from "../components/EmptyState";
+import { FocusChip } from "../components/FocusField";
+import { Hollow } from "../components/Hollow";
 import { PasswordDialog } from "../components/PasswordDialog";
+import { Button } from "../components/ui/button";
 import { pickGreeting } from "../lib/greetings";
-import { compareTaskPriority, normalizeFocus, sortTasksByPriority, FOCUS_META } from "../lib/taskFocus";
+import { compareTaskPriority, sortTasksByPriority } from "../lib/taskFocus";
+import { useDailyNote } from "../lib/useDailyNote";
+import { useTaskMutations } from "../lib/useTaskMutations";
+
+/** Undated tasks fill the list up to this many rows. */
+const TARGET_TASKS = 5;
 
 function relativeTime(iso: string) {
   const diff = Date.now() - new Date(iso).getTime();
@@ -58,72 +48,60 @@ function pageRoute(p: RecentPage) {
 export default function Home() {
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const [hello, setHello] = useState(() => pickGreeting());
+  /** Each saved thought drops one tile into the Hollow. */
+  const [drops, setDrops] = useState(0);
 
   useEffect(() => {
-    const tick = () => setHello(pickGreeting());
-    tick();
-    const id = setInterval(tick, 60_000);
+    const id = setInterval(() => setHello(pickGreeting()), 60_000);
     return () => clearInterval(id);
   }, []);
 
   const { data: recent } = useQuery({ queryKey: ["recent-pages"], queryFn: () => fetchRecentPages(10) });
   const { data: notebooks } = useQuery({ queryKey: ["notebooks"], queryFn: fetchNotebooks });
-
-  const daily = useMutation({
-    mutationFn: openDailyNote,
-    onSuccess: (note) => {
-      queryClient.invalidateQueries({ queryKey: ["notebooks"] });
-      window.history.pushState(null, "", `/notebooks/${note.notebookId}`);
-      navigate(`/notebooks/${note.notebookId}/sections/${note.sectionId}/pages/${note.id}`);
-    },
-  });
-
-  const empty = notebooks && notebooks.length === 0;
+  const daily = useDailyNote({ viaNotebook: true });
   const firstName = user?.name?.split(" ")[0];
 
   return (
-    <div className="max-w-2xl mx-auto px-7 py-10 animate-rise-in">
-      {/* Header — one purpose */}
-      <div className="text-center">
-        <h1 className="text-xl font-medium">{hello}</h1>
-        {firstName ? <p className="text-xl font-semibold text-primary mt-0.5">{firstName}</p> : null}
-        <p className="text-sm text-secondary mt-1">
-          {new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
-        </p>
-        <Button
-          variant="accent"
-          onClick={() => daily.mutate()}
-          disabled={daily.isPending}
-          className="mt-4"
-        >
-          <CalendarDays size={14} />
-          Today's note
-        </Button>
-      </div>
-      {daily.isError && (
-        <p className="mt-2 text-xs text-danger">
-          {(daily.error as any)?.response?.data?.error ?? "Couldn't open today's note."}
-        </p>
-      )}
-
-      <QuickCapture />
-
-      <HomeShortcuts notebooks={notebooks} />
-
-      {empty ? (
-        <div className="mt-10 flex flex-col items-center gap-3 rounded-xl border border-dashed border-border glass py-14">
-          <div className="h-11 w-11 rounded-2xl bg-accent-soft flex items-center justify-center">
-            <NotebookPen size={18} className="text-accent" />
+    <div className="page max-w-5xl">
+      <div className="grid items-center gap-x-10 md:grid-cols-[1fr_20rem]">
+        <Hollow pulse={drops} className="h-44 md:order-last md:h-80" />
+        <div className="stagger">
+          <p className="text-sm text-secondary">
+            {new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}
+          </p>
+          <h1 className="mt-2 text-4xl font-medium leading-[1.08] tracking-[-0.045em] text-balance sm:text-5xl">
+            {hello}
+            {firstName && <span className="block text-accent">{firstName}</span>}
+          </h1>
+          <QuickCapture onCaptured={() => setDrops((n) => n + 1)} />
+          <div className="mt-3">
+            <Button onClick={() => daily.mutate()} disabled={daily.isPending}>
+              <CalendarDays size={15} className="text-accent" />
+              Today's note
+            </Button>
+            {daily.isError && (
+              <p className="mt-2 text-xs text-danger">
+                {(daily.error as any)?.response?.data?.error ?? "Couldn't open today's note."}
+              </p>
+            )}
           </div>
-          <p className="text-sm text-secondary">A notebook is waiting for your first page.</p>
-          <Button variant="accent" onClick={() => navigate("/notebooks")}>
-            Open notebooks
-          </Button>
         </div>
+      </div>
+
+      {notebooks?.length === 0 ? (
+        <EmptyState
+          className="mt-12"
+          icon={NotebookPen}
+          title="A notebook is waiting for its first page"
+          action={
+            <Button variant="accent" onClick={() => navigate("/notebooks")}>
+              Open notebooks
+            </Button>
+          }
+        />
       ) : (
-        <div className="mt-10 grid grid-cols-1 sm:grid-cols-2 gap-x-10 gap-y-10">
+        <div className="mt-12 grid gap-x-14 gap-y-10 md:grid-cols-2">
           <RecentPages recent={recent} />
           <TodayTasks />
         </div>
@@ -132,61 +110,7 @@ export default function Home() {
   );
 }
 
-function HomeShortcuts({ notebooks }: { notebooks?: { id: string }[] }) {
-  const navigate = useNavigate();
-  const binds = useKeybindsStore((s) => s.binds);
-  const activeNotebookId = useUiStore((s) => s.activeNotebookId);
-  const graphId = activeNotebookId ?? notebooks?.[0]?.id;
-
-  const shortcuts: {
-    label: string;
-    icon: typeof Book;
-    bind: KeybindId;
-    onClick: () => void;
-    disabled?: boolean;
-  }[] = [
-    { label: "Notebooks", icon: Book, bind: "notebooks", onClick: () => navigate("/notebooks") },
-    { label: "Notes", icon: StickyNote, bind: "quickNotes", onClick: () => navigate("/quick-notes") },
-    { label: "Tasks", icon: CheckSquare, bind: "tasks", onClick: () => navigate("/tasks") },
-    {
-      label: "Links",
-      icon: Waypoints,
-      bind: "graph",
-      onClick: () => graphId && navigate(`/notebooks/${graphId}/graph`),
-      disabled: !graphId,
-    },
-  ];
-
-  return (
-    <div className="mt-4 flex items-stretch rounded-xl border border-border glass overflow-hidden">
-      {shortcuts.map(({ label, icon: Icon, bind, onClick, disabled }, i) => (
-        <button
-          key={label}
-          type="button"
-          title={`${label} (${formatCombo(binds[bind])})`}
-          disabled={disabled}
-          onClick={onClick}
-          className={clsx(
-            "flex-1 flex flex-col items-center justify-center gap-1.5 px-2 py-3.5 min-w-0",
-            "text-secondary transition-colors",
-            i > 0 && "border-l border-border/70",
-            disabled
-              ? "opacity-40 cursor-not-allowed"
-              : "hover:text-accent hover:bg-accent-soft/50"
-          )}
-        >
-          <span className="icon-well h-8 w-8 rounded-xl">
-            <Icon size={14} strokeWidth={1.75} />
-          </span>
-          <span className="text-xs font-medium truncate w-full text-center text-primary">{label}</span>
-          <kbd className="text-[10px] text-secondary tabular-nums">{formatCombo(binds[bind])}</kbd>
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function QuickCapture() {
+function QuickCapture({ onCaptured }: { onCaptured: () => void }) {
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState("");
   const [captured, setCaptured] = useState(false);
@@ -196,42 +120,50 @@ function QuickCapture() {
     onSuccess: () => {
       setDraft("");
       setCaptured(true);
+      onCaptured();
       window.setTimeout(() => setCaptured(false), 1800);
-      queryClient.invalidateQueries({ queryKey: ["quicknotes"] });
+      void queryClient.invalidateQueries({ queryKey: ["quicknotes"] });
     },
   });
+  const ready = !!draft.trim() && !capture.isPending;
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      if (draft.trim() && !capture.isPending) capture.mutate();
+      if (ready) capture.mutate();
     }
   }
 
   return (
-    <div className="mt-8 rounded-xl border border-border glass-strong px-3.5 py-3 transition-colors focus-within:border-accent focus-within:shadow-[0_0_0_3px_var(--accent-soft)]">
-      <div className="flex items-center gap-2">
+    <div className="mt-7">
+      <div className="flex items-end gap-2 rounded-2xl border border-border bg-surface-1/60 p-2 pl-4 transition-shadow focus-within:border-accent focus-within:shadow-[0_0_0_4px_var(--accent-soft)]">
         <textarea
-          className="flex-1 bg-transparent text-sm resize-none focus:outline-none placeholder:text-secondary leading-6 max-h-32 overflow-y-auto"
+          className="max-h-32 flex-1 resize-none self-center overflow-y-auto bg-transparent text-base leading-6 placeholder:text-secondary focus:outline-none focus-visible:shadow-none [field-sizing:content]"
           rows={1}
-          placeholder="What's on your mind?"
+          placeholder={captured ? "Saved to quick notes" : "What's on your mind?"}
+          aria-label="Quick note"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKeyDown}
         />
         <button
+          type="button"
           title="Save to quick notes"
+          aria-label="Save to quick notes"
           className={clsx(
-            "shrink-0 rounded-md p-1.5 transition-colors",
-            draft.trim() ? "text-accent hover:bg-accent-soft" : "text-secondary"
+            "grid h-9 w-9 shrink-0 place-items-center rounded-xl",
+            ready ? "bg-accent text-surface-0" : "bg-surface-2 text-secondary"
           )}
-          disabled={!draft.trim() || capture.isPending}
+          disabled={!ready}
           onClick={() => capture.mutate()}
         >
-          <Send size={15} />
+          <ArrowUp size={17} />
         </button>
       </div>
-      {captured && <p className="mt-1.5 text-xs text-accent animate-fade-in">Saved to quick notes.</p>}
+      <p role="status" className="sr-only">
+        {captured ? "Saved to quick notes" : ""}
+      </p>
+      {capture.isError && <p className="mt-2 text-xs text-danger">Couldn't save that. Your text is still here.</p>}
     </div>
   );
 }
@@ -362,53 +294,30 @@ function RecentPages({ recent }: { recent?: RecentPage[] }) {
 
   return (
     <section>
-      <h2 className="section-label mb-3">Continue writing</h2>
-      {list.length === 0 && <p className="text-sm text-secondary">Pages you edit will show up here.</p>}
-      <ul className="space-y-0.5">
-        {list.map((p, i) => {
+      <h2 className="mb-3 text-lg font-medium tracking-tight">Continue writing</h2>
+      {recent && list.length === 0 && <p className="text-sm text-secondary">Pages you edit will show up here.</p>}
+      <ul className="stagger divide-y divide-border/50">
+        {list.map((p) => {
+          const sealedNotebook = p.sealedType === "notebook";
           return (
-            <li key={p.id} className="animate-rise-in" style={{ animationDelay: `${i * 45}ms` }}>
+            <li key={p.id}>
               <Link
                 to={p.isSealed ? `/notebooks/${p.section.notebookId}` : pageRoute(p)}
                 onClick={(e) => openRecentPage(p, e)}
-                className="flex items-start gap-2.5 rounded-xl px-2.5 py-2.5 -mx-1 text-sm
-                           text-secondary hover:text-primary hover:bg-accent-soft/40 transition-colors"
+                className="group flex items-baseline gap-4 py-3"
               >
-                <span className="icon-well h-7 w-7 rounded-lg shrink-0 mt-0.5">
-                  {p.isSealed ? <Lock size={12} className="text-accent" /> : <FileText size={12} />}
-                </span>
-                <span className="flex-1 min-w-0">
-                  {p.isSealed && p.sealedType === "notebook" ? (
-                    <>
-                      <span className="block truncate text-primary font-medium">
-                        {p.section.notebook.title}
-                      </span>
-                      <span className="block truncate text-xs text-secondary/70">
-                        Encrypted notebook{p.sealedCount && p.sealedCount > 1 ? ` · ${p.sealedCount} recent pages` : ""}
-                      </span>
-                    </>
-                  ) : p.isSealed && p.sealedType === "section" ? (
-                    <>
-                      <span className="block truncate text-primary font-medium">{p.title}</span>
-                      <span className="block truncate text-xs text-secondary/70">
-                        {p.section.notebook.title} / {p.section.title} · Encrypted section
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="block truncate text-primary">{p.title}</span>
-                      <span className="block truncate text-xs text-secondary">
-                        {p.section.notebook.title} / {p.section.title}
-                      </span>
-                    </>
-                  )}
-                </span>
-                {p.isSealed && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-accent/90 shrink-0 mt-1">
-                    <Lock size={11} /> Sealed
+                <span className="min-w-0 flex-1 transition-transform duration-300 group-hover:translate-x-1.5">
+                  <span className="flex items-center gap-1.5 text-sm font-medium text-primary transition-colors group-hover:text-accent">
+                    <span className="truncate">{sealedNotebook ? p.section.notebook.title : p.title}</span>
+                    {p.isSealed && <Lock size={11} className="shrink-0 text-accent" aria-label="Sealed" />}
                   </span>
-                )}
-                <span className="status-chip status-chip-muted shrink-0 mt-0.5">{relativeTime(p.updatedAt)}</span>
+                  <span className="block truncate text-xs text-secondary">
+                    {sealedNotebook
+                      ? `Encrypted notebook${(p.sealedCount ?? 1) > 1 ? ` · ${p.sealedCount} recent pages` : ""}`
+                      : `${p.section.notebook.title} / ${p.section.title}`}
+                  </span>
+                </span>
+                <span className="shrink-0 text-xs tabular-nums text-secondary">{relativeTime(p.updatedAt)}</span>
               </Link>
             </li>
           );
@@ -417,7 +326,7 @@ function RecentPages({ recent }: { recent?: RecentPage[] }) {
       <PasswordDialog
         open={unlockTarget !== null}
         onOpenChange={(open) => !open && setUnlockTarget(null)}
-        title={unlockTarget ? `Unlock ${unlockTarget.type === "notebook" ? "notebook" : "section"} "${unlockTarget.title}"` : "Unlock"}
+        title={unlockTarget ? `Unlock ${unlockTarget.type} “${unlockTarget.title}”` : "Unlock"}
         submitLabel="Unlock"
         onSubmit={handleUnlock}
       />
@@ -426,30 +335,10 @@ function RecentPages({ recent }: { recent?: RecentPage[] }) {
 }
 
 function TodayTasks() {
-  const queryClient = useQueryClient();
   const { data: tasks } = useQuery({ queryKey: ["tasks"], queryFn: fetchTasks });
-  const [completing, setCompleting] = useState<Record<string, boolean>>({});
-
-  const toggle = useMutation({
-    mutationFn: (id: string) => updateTask(id, { done: true }),
-    onMutate: async (id) => {
-      if (id.startsWith("__pending__")) return { prev: undefined };
-      dismissTaskNotification(id);
-      await queryClient.cancelQueries({ queryKey: ["tasks"] });
-      const prev = queryClient.getQueryData<Task[]>(["tasks"]);
-      queryClient.setQueryData<Task[]>(["tasks"], (old) =>
-        optimisticTaskUpdate(old, id, { done: true })
-      );
-      return { prev };
-    },
-    onSuccess: (data) => {
-      queryClient.setQueryData<Task[]>(["tasks"], (old) => reconcileTaskMutation(old, data));
-    },
-    onError: (_e, _id, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(["tasks"], ctx.prev);
-    },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["tasks"] }),
-  });
+  const { update } = useTaskMutations();
+  /** Tasks playing their exit animation before the update is sent. */
+  const [leaving, setLeaving] = useState<Set<string>>(new Set());
 
   const startOfToday = new Date();
   startOfToday.setHours(0, 0, 0, 0);
@@ -457,112 +346,48 @@ function TodayTasks() {
   endOfToday.setDate(endOfToday.getDate() + 1);
 
   const open = (tasks ?? []).filter((t) => {
-    if (completing[t.id]) return true;
-    if (t.done) return false;
-    if (t.repeatRule && t.dueAt && new Date(t.dueAt) >= endOfToday) return false;
-    return true;
+    if (leaving.has(t.id)) return true;
+    // The next occurrence of a repeat stays hidden until its day starts.
+    return !t.done && !(t.repeatRule && t.dueAt && new Date(t.dueAt) >= endOfToday);
   });
+  const isOverdue = (t: Task) => !!t.dueAt && new Date(t.dueAt) < startOfToday;
+  const today = open.filter((t) => t.dueAt && new Date(t.dueAt) < endOfToday).sort(compareTaskPriority);
+  const undated = sortTasksByPriority(open.filter((t) => !t.dueAt)).filter(
+    (t, i) => i < TARGET_TASKS - today.length || leaving.has(t.id)
+  );
+  const overdue = today.filter((t) => isOverdue(t) && !leaving.has(t.id)).length;
 
-  const overdue = open.filter((t) => !completing[t.id] && t.dueAt && new Date(t.dueAt) < startOfToday);
-
-  const scheduledRaw = open
-    .filter((t) => t.dueAt && new Date(t.dueAt) < endOfToday)
-    .map((t) => ({
-      task: t,
-      isOverdue: new Date(t.dueAt!) < startOfToday,
-      isNoDate: false,
-    }));
-  const scheduled = [...scheduledRaw].sort((a, b) => compareTaskPriority(a.task, b.task));
-
-  const TARGET_TASKS = 5;
-  const remainingSlots = Math.max(0, TARGET_TASKS - scheduled.length);
-
-  const noDateSorted = sortTasksByPriority(open.filter((t) => !t.dueAt));
-  const priorityNoDate = noDateSorted
-    .filter((t, idx) => idx < remainingSlots || completing[t.id])
-    .map((t) => ({ task: t, isOverdue: false, isNoDate: true }));
-
-  function completeTask(id: string) {
-    if (completing[id]) return;
-    setCompleting((m) => ({ ...m, [id]: true }));
+  function complete(id: string) {
+    setLeaving((prev) => new Set(prev).add(id));
     window.setTimeout(() => {
-      toggle.mutate(id, {
-        onSettled: () => {
-          setCompleting((m) => {
-            const next = { ...m };
-            delete next[id];
+      // mutateAsync, because per-call mutate callbacks only fire for the latest call.
+      void update
+        .mutateAsync({ id, patch: { done: true } })
+        .catch(() => undefined)
+        .finally(() =>
+          setLeaving((prev) => {
+            const next = new Set(prev);
+            next.delete(id);
             return next;
-          });
-        },
-      });
-    }, 320);
+          })
+        );
+    }, 420);
   }
 
-  function renderRow(
-    { task, isOverdue }: { task: Task; isOverdue: boolean; isNoDate: boolean },
-    index: number
-  ) {
-    const leaving = !!completing[task.id];
-    const focus = normalizeFocus(task.focus);
-    return (
-      <li
-        key={task.id}
-        style={{ animationDelay: `${index * 40}ms` }}
-        className={clsx(
-          "animate-rise-in",
-          "flex items-center gap-2.5 rounded-xl px-2.5 py-2 -mx-1 text-sm transition-all duration-300 border border-transparent",
-          leaving
-            ? "opacity-0 translate-x-2 pointer-events-none"
-            : isOverdue
-              ? "bg-[color-mix(in_srgb,var(--danger)_8%,transparent)] border-[color-mix(in_srgb,var(--danger)_18%,transparent)]"
-              : "hover:bg-accent-soft/40"
-        )}
-      >
-        <button
-          className="shrink-0 text-secondary hover:text-accent transition-colors"
-          onClick={() => completeTask(task.id)}
-          title="Mark done"
-          disabled={leaving}
-        >
-          {leaving ? <CheckSquare size={14} className="text-accent" /> : <Square size={14} />}
-        </button>
-        <span className={clsx("truncate flex-1 transition-colors", leaving && "line-through text-secondary")}>
-          {task.title}
-        </span>
-        {task.starred && !leaving && (
-          <Star size={13} className="text-accent fill-accent shrink-0" />
-        )}
-        {focus !== "none" && !leaving && (
-          <span className={clsx("focus-chip text-[10px] py-0 px-1.5", `focus-chip-${focus}`)}>
-            {FOCUS_META[focus].label}
-          </span>
-        )}
-        {isOverdue && !leaving && <StatusChip tone="danger">Overdue</StatusChip>}
-      </li>
-    );
-  }
-
-  const hasScheduled = scheduled.length > 0;
-  const hasNoDate = priorityNoDate.length > 0;
+  const groups = [
+    { label: overdue ? `Today, ${overdue} overdue` : "Today", tasks: today, danger: overdue > 0 },
+    { label: "No date", tasks: undated, danger: false },
+  ].filter((g) => g.tasks.length > 0);
 
   return (
     <section>
-      <div className="flex items-center justify-between mb-3">
-        <h2
-          className={clsx(
-            "section-label",
-            hasScheduled && overdue.length > 0 && "section-label-danger",
-            !hasScheduled && hasNoDate && "section-label-muted"
-          )}
-        >
-          {hasScheduled && hasNoDate ? "Tasks" : hasScheduled ? "Today" : hasNoDate ? "No date" : "Tasks"}
-        </h2>
-        <Link to="/tasks" className="text-xs text-accent hover:underline font-medium">
-          All
+      <div className="mb-3 flex items-baseline justify-between">
+        <h2 className="text-lg font-medium tracking-tight">Tasks</h2>
+        <Link to="/tasks" className="text-xs text-secondary hover:text-accent">
+          See all
         </Link>
       </div>
-
-      {!hasScheduled && !hasNoDate && (
+      {tasks && groups.length === 0 && (
         <p className="text-sm text-secondary">
           Nothing due.{" "}
           <Link to="/tasks" className="text-accent hover:underline">
@@ -570,57 +395,32 @@ function TodayTasks() {
           </Link>
         </p>
       )}
-
-      {hasScheduled && hasNoDate ? (
-        <div className="space-y-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1.5 px-1">
-              <span
-                className={clsx(
-                  "text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5",
-                  overdue.length > 0 ? "text-danger" : "text-secondary"
-                )}
-              >
-                <span
-                  className={clsx(
-                    "w-1.5 h-1.5 rounded-full",
-                    overdue.length > 0 ? "bg-danger" : "bg-accent"
-                  )}
-                />
-                Today
-                {overdue.length > 0 && (
-                  <span className="font-normal opacity-85">({overdue.length} overdue)</span>
-                )}
-              </span>
-              <div className="flex-1 h-px bg-border/40" />
-            </div>
-            <ul className="space-y-1">
-              {scheduled.map((item, i) => renderRow(item, i))}
-            </ul>
-          </div>
-
-          <div>
-            <div className="flex items-center gap-2 mb-1.5 px-1">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-secondary flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-text-secondary/40" />
-                No date
-              </span>
-              <div className="flex-1 h-px bg-border/40" />
-            </div>
-            <ul className="space-y-1">
-              {priorityNoDate.map((item, i) => renderRow(item, i + scheduled.length))}
-            </ul>
-          </div>
+      {groups.map((group) => (
+        <div key={group.label} className="mb-4">
+          <h3 className={clsx("section-label pt-1", group.danger && "section-label-danger")}>{group.label}</h3>
+          <ul className="stagger">
+            {group.tasks.map((task) => {
+              const done = leaving.has(task.id);
+              return (
+                <li key={task.id}>
+                  <div
+                    className={clsx(
+                      "flex items-center gap-3 py-2 text-sm transition-all delay-150 duration-300",
+                      done && "translate-x-3 opacity-0"
+                    )}
+                  >
+                    <Checkbox checked={done} disabled={done} onToggle={() => complete(task.id)} label="Mark complete" />
+                    <span className={clsx("min-w-0 flex-1 truncate", done && "line-through")}>{task.title}</span>
+                    {task.starred && <Star size={13} className="shrink-0 fill-accent text-accent" aria-label="Starred" />}
+                    <FocusChip focus={task.focus} />
+                    {isOverdue(task) && <span className="shrink-0 text-xs text-danger">Overdue</span>}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         </div>
-      ) : hasScheduled ? (
-        <ul className="space-y-1">
-          {scheduled.map((item, i) => renderRow(item, i))}
-        </ul>
-      ) : hasNoDate ? (
-        <ul className="space-y-1">
-          {priorityNoDate.map((item, i) => renderRow(item, i))}
-        </ul>
-      ) : null}
+      ))}
     </section>
   );
 }

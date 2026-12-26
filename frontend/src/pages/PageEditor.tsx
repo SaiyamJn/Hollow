@@ -35,7 +35,7 @@ import { hollowEditorSchema } from "../lib/editorSchema";
 import { usePageCollab, CollabSession } from "../hooks/usePageCollab";
 import { PasswordDialog } from "../components/PasswordDialog";
 import { Button } from "../components/ui/button";
-import { Dialog, DialogContent } from "../components/ui/dialog";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { PAGE_TEMPLATES } from "../lib/templates";
 import { downloadMarkdown, printHtml } from "../lib/export";
 import {
@@ -104,14 +104,14 @@ export default function PageEditor() {
   if (locked) {
     return (
       <div className="h-full flex flex-col items-center justify-center gap-4 animate-rise-in">
-        <div className="vault-seal h-16 w-16 rounded-2xl border border-border glass flex items-center justify-center">
+        <div className="vault-seal grid h-16 w-16 place-items-center rounded-2xl border border-border">
           <Lock size={22} className="text-accent" />
         </div>
         <div className="text-center">
-          <p className="text-sm font-medium">This section is sealed</p>
-          <p className="text-xs text-secondary mt-1">Only your password can open it.</p>
+          <h1 className="text-xl font-medium tracking-tight">This section is sealed</h1>
+          <p className="mt-1 text-sm text-secondary">Only your password can open it.</p>
         </div>
-        <Button onClick={() => setUnlockOpen(true)}>Unlock</Button>
+        <Button variant="accent" onClick={() => setUnlockOpen(true)}>Unlock</Button>
         <span className="inline-flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-[11px] text-secondary">
           <ShieldCheck size={12} className="text-accent" /> AES-256-GCM · encrypted at rest
         </span>
@@ -562,6 +562,17 @@ function Editor({
     }
   }
 
+  /** Adds a drawing block after the cursor, or at the end when nothing has focus. */
+  function insertAnnotation() {
+    let after = editor.document[editor.document.length - 1];
+    try {
+      after = editor.getTextCursorPosition().block;
+    } catch {
+      // No cursor yet.
+    }
+    editor.insertBlocks([{ type: "annotation" } as any], after, "after");
+  }
+
   function applyTemplate(blocks: typeof PAGE_TEMPLATES[number]["blocks"]) {
     editor.replaceBlocks(editor.document, blocks);
     setShowTemplates(false);
@@ -603,7 +614,7 @@ function Editor({
           Editing offline from saved content — realtime sync will resume when connected.
         </p>
       )}
-      <div className="page-sticky-title sticky top-0 z-10 flex items-center justify-between gap-3 pt-3 pb-2.5 mb-1 border-b border-border/50">
+      <div className="page-sticky-title sticky top-0 z-10 flex items-center justify-between gap-3 pt-3 pb-3 mb-1">
         <div className="flex items-center gap-2 flex-1 min-w-0">
           {!focusMode && (
             <Link
@@ -616,7 +627,7 @@ function Editor({
             </Link>
           )}
           <input
-            className="flex-1 min-w-0 bg-transparent text-lg sm:text-xl font-medium focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-xl font-medium tracking-tight focus:outline-none sm:text-2xl"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onBlur={commitTitle}
@@ -735,18 +746,7 @@ function Editor({
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => {
-              try {
-                const { block } = editor.getTextCursorPosition();
-                editor.insertBlocks([{ type: "annotation" } as any], block, "after");
-              } catch {
-                editor.insertBlocks(
-                  [{ type: "annotation" } as any],
-                  editor.document[editor.document.length - 1],
-                  "after"
-                );
-              }
-            }}
+            onClick={insertAnnotation}
             className="rounded-full border border-border px-2.5 py-1 text-xs text-secondary hover:text-accent hover:border-accent transition-colors flex items-center gap-1.5"
           >
             <Edit3 size={12} />
@@ -786,18 +786,7 @@ function Editor({
               const defaultItems = getDefaultReactSlashMenuItems(editor);
               const annotationItem = {
                 title: "Annotation",
-                onItemClick: () => {
-                  try {
-                    const { block } = editor.getTextCursorPosition();
-                    editor.insertBlocks([{ type: "annotation" } as any], block, "after");
-                  } catch {
-                    editor.insertBlocks(
-                      [{ type: "annotation" } as any],
-                      editor.document[editor.document.length - 1],
-                      "after"
-                    );
-                  }
-                },
+                onItemClick: insertAnnotation,
                 aliases: ["draw", "sketch", "pen", "stylus", "handwriting", "canvas"],
                 group: "Media",
                 icon: <Edit3 size={16} />,
@@ -841,7 +830,7 @@ function Editor({
           />
         </BlockNoteView>
         {!focusMode && (
-          <p className="mt-3 text-xs text-secondary text-center">
+          <p className="mt-3 px-3 text-xs text-secondary">
             Enter for a new block · Shift+Enter for a new line ·{" "}
             <span className="text-primary">/</span> for blocks & annotations ·{" "}
             <span className="text-primary">[[</span> to link pages
@@ -850,59 +839,42 @@ function Editor({
       </div>
 
       {!focusMode && ((outlinks && outlinks.length > 0) || (backlinks && backlinks.length > 0)) && (
-        <div className="mt-8 pt-4 border-t border-border space-y-4 text-center">
-          {outlinks && outlinks.length > 0 && (
-            <div>
-              <p className="text-xs text-secondary mb-2">Links to</p>
-              <div className="flex flex-wrap justify-center gap-2">
-                {outlinks.map((ol) => (
-                  <Link
-                    key={ol.id}
-                    to={`/notebooks/${notebookId}/sections/${ol.sectionId}/pages/${ol.id}`}
-                    className="text-sm text-accent hover:underline"
-                  >
-                    {ol.title}
-                  </Link>
-                ))}
-              </div>
-            </div>
-          )}
-          {backlinks && backlinks.length > 0 && (
-            <div>
-              <p className="text-xs text-secondary mb-2">Linked from</p>
-              <div className="flex flex-wrap justify-center gap-2">
-                {backlinks.map((bl) => (
-                  <Link
-                    key={bl.id}
-                    to={`/notebooks/${notebookId}/sections/${bl.sectionId}/pages/${bl.id}`}
-                    className="text-sm text-accent hover:underline"
-                  >
-                    {bl.title}
-                  </Link>
-                ))}
-              </div>
-            </div>
+        <div className="mt-8 grid gap-6 border-t border-border pt-6 sm:grid-cols-2">
+          {[
+            { label: "Links to", pages: outlinks },
+            { label: "Linked from", pages: backlinks },
+          ].map(
+            ({ label, pages }) =>
+              !!pages?.length && (
+                <div key={label}>
+                  <h2 className="section-label mb-2">{label}</h2>
+                  <ul className="space-y-1">
+                    {pages.map((linked) => (
+                      <li key={linked.id}>
+                        <Link
+                          to={`/notebooks/${notebookId}/sections/${linked.sectionId}/pages/${linked.id}`}
+                          className="text-sm text-primary hover:text-accent"
+                        >
+                          {linked.title}
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )
           )}
         </div>
       )}
 
-      <Dialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-        <DialogContent title="Move to recycle bin?">
-          <div className="space-y-3">
-            <p className="text-sm text-secondary">
-              Move “{page.title}” to the recycle bin? You can restore it within 7 days.
-            </p>
-            <div className="flex gap-2">
-              <Button className="flex-1" variant="ghost" onClick={() => setConfirmDelete(false)}>
-                Cancel
-              </Button>
-              <Button className="flex-1" disabled={deleting} onClick={() => void removePage()}>
-                <span className="text-danger">{deleting ? "Moving…" : "Move"}</span>
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title="Move to recycle bin?"
+        message={`Move “${page.title}” to the recycle bin? You can restore it within 7 days.`}
+        confirmLabel="Move"
+        confirmBusy={deleting}
+        onConfirm={() => void removePage()}
+      />
 
       <PasswordDialog
         open={lockOpen}

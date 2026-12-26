@@ -26,7 +26,7 @@ export function subscribeOfflineStatus(listener: QueueListener) {
   };
 }
 
-export function getQueue(): QueuedRequest[] {
+function getQueue(): QueuedRequest[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
@@ -52,7 +52,7 @@ export function enqueueRequest(req: Omit<QueuedRequest, "id" | "timestamp">) {
   notify();
 }
 
-export async function replayOfflineQueue(
+async function replayOfflineQueue(
   sendFn: (req: QueuedRequest) => Promise<unknown>,
   onSuccess?: () => void
 ) {

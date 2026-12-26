@@ -75,8 +75,8 @@ export function TaskReminderDialog() {
   return (
     <Dialog open onOpenChange={(open) => !open && clearId(prompt.taskId)}>
       <DialogContent title={heading}>
-        <p className="text-sm text-primary text-center font-medium">{prompt.title}</p>
-        <p className="text-xs text-secondary text-center mt-2">
+        <p className="text-base font-medium">{prompt.title}</p>
+        <p className="mt-1 text-sm text-secondary">
           Complete it now, or I’ll nudge you again in an hour.
         </p>
         <div className="flex gap-2 mt-5">

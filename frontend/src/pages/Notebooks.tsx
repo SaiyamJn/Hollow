@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Book, Lock, LockOpen, Pencil, Plus, ShieldOff, Trash2 } from "lucide-react";
+import { Lock, LockOpen, Pencil, Plus, ShieldOff, Trash2 } from "lucide-react";
 import {
   createNotebook,
   deleteNotebook,
@@ -15,12 +15,9 @@ import type { Notebook } from "../lib/types";
 import { useUnlockStore } from "../stores/unlock";
 import { useUiStore } from "../stores/ui";
 import { PasswordDialog } from "../components/PasswordDialog";
-import { Button } from "../components/ui/button";
-import { Dialog, DialogContent } from "../components/ui/dialog";
-import { Input } from "../components/ui/input";
-import { EmptyState } from "../components/EmptyState";
-import { StatusChip } from "../components/StatusChip";
-import clsx from "clsx";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { PageHeader } from "../components/PageHeader";
+import { TitleDialog } from "../components/TitleDialog";
 import { shouldHandleItemDelete } from "../lib/keys";
 
 export default function Notebooks() {
@@ -32,11 +29,10 @@ export default function Notebooks() {
 
   const { data: notebooks, isLoading } = useQuery({ queryKey: ["notebooks"], queryFn: fetchNotebooks });
   const [createOpen, setCreateOpen] = useState(false);
-  const [title, setTitle] = useState("");
   const [unlockNb, setUnlockNb] = useState<Notebook | null>(null);
   const [lockNb, setLockNb] = useState<Notebook | null>(null);
   const [deleteNb, setDeleteNb] = useState<Notebook | null>(null);
-  const [editNb, setEditNb] = useState<{ id: string; title: string } | null>(null);
+  const [editNb, setEditNb] = useState<Notebook | null>(null);
   const [removeLockNb, setRemoveLockNb] = useState<Notebook | null>(null);
   const [hoverNb, setHoverNb] = useState<Notebook | null>(null);
 
@@ -51,11 +47,10 @@ export default function Notebooks() {
   }, [hoverNb]);
 
   const create = useMutation({
-    mutationFn: () => createNotebook(title.trim()),
+    mutationFn: createNotebook,
     onSuccess: (nb) => {
       queryClient.invalidateQueries({ queryKey: ["notebooks"] });
       setCreateOpen(false);
-      setTitle("");
       setActiveNotebook(nb.id);
       navigate(`/notebooks/${nb.id}`);
     },
@@ -88,211 +83,118 @@ export default function Notebooks() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto px-7 py-10 animate-rise-in">
-      <div className="text-center mb-8">
-        <h1 className="text-xl font-medium">Notebooks</h1>
-        <p className="text-sm text-secondary mt-1">Your shelves — open one to browse sections and pages.</p>
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-          <Button variant="accent" onClick={() => setCreateOpen(true)}>
-            <span className="inline-flex items-center gap-1.5">
-              <Plus size={14} /> New notebook
-            </span>
-          </Button>
-          <Link
-            to="/recycle-bin?tab=pages"
-            className="inline-flex items-center gap-1.5 rounded-full chip-idle px-3 py-1.5 text-xs font-semibold hover:text-primary"
-          >
-            <Trash2 size={13} />
-            Recycle bin
-          </Link>
-        </div>
-      </div>
+    <div className="page max-w-5xl">
+      <PageHeader title="Notebooks">
+        <Link to="/recycle-bin?tab=pages" className="link-quiet">
+          <Trash2 size={14} /> Recycle bin
+        </Link>
+      </PageHeader>
 
-      {isLoading && <p className="text-sm text-secondary text-center">Loading…</p>}
-
-      {!isLoading && (notebooks ?? []).length === 0 && (
-        <EmptyState
-          icon={Book}
-          title="No notebooks yet"
-          subtitle="Start one when inspiration hits — shelves for sections and pages."
-          action={
-            <Button variant="accent" onClick={() => setCreateOpen(true)}>
-              Create your first
-            </Button>
-          }
-        />
+      {isLoading ? (
+        <p className="text-sm text-secondary">Loading…</p>
+      ) : (
+        <ul className="stagger grid grid-cols-2 gap-x-6 gap-y-9 sm:grid-cols-3 sm:gap-x-8 lg:grid-cols-4">
+          {(notebooks ?? []).map((nb) => {
+            const sealed = nb.isLocked && !unlockedNotebooks[nb.id];
+            const sections = nb.sections ?? [];
+            const pages = sections.reduce((n, s) => n + (s.pages ?? []).length, 0);
+            const actions = [
+              { label: "Rename", icon: Pencil, onClick: () => setEditNb(nb) },
+              !nb.isLocked && { label: "Lock notebook", icon: LockOpen, onClick: () => setLockNb(nb) },
+              nb.isLocked &&
+                !sealed && {
+                  label: "Re-lock for this session",
+                  icon: Lock,
+                  onClick: () =>
+                    unlockStore.relockNotebook(
+                      nb.id,
+                      sections.map((s) => s.id)
+                    ),
+                },
+              nb.isLocked && { label: "Remove password", icon: ShieldOff, onClick: () => setRemoveLockNb(nb) },
+              { label: "Delete notebook", icon: Trash2, onClick: () => setDeleteNb(nb), danger: true },
+            ].filter((a) => !!a);
+            return (
+              <li
+                key={nb.id}
+                className="group"
+                onMouseEnter={() => setHoverNb(nb)}
+                onMouseLeave={() => setHoverNb(null)}
+              >
+                <div className="book" data-sealed={sealed}>
+                  <button type="button" className="book-body" onClick={() => openNotebook(nb)}>
+                    <span className="book-cover">
+                      {sealed ? (
+                        <Lock size={26} strokeWidth={1.5} className="m-3 self-end text-accent" />
+                      ) : (
+                        <CoverMark rings={sections.length} />
+                      )}
+                      <span className="line-clamp-3 text-lg font-medium leading-snug tracking-tight">{nb.title}</span>
+                    </span>
+                  </button>
+                </div>
+                <div className="mt-3 flex min-h-7 items-center justify-between gap-1 pl-0.5">
+                  <p className="truncate text-xs text-secondary">
+                    {sealed ? "Sealed" : `${pages} ${pages === 1 ? "page" : "pages"}`}
+                  </p>
+                  <div className="row-actions flex">
+                    {actions.map(({ label, icon: Icon, onClick, danger }) => (
+                      <button
+                        key={label}
+                        type="button"
+                        title={label}
+                        aria-label={`${label}: ${nb.title}`}
+                        className={`rounded-md p-1 text-secondary ${danger ? "hover:text-danger" : "hover:text-primary"}`}
+                        onClick={onClick}
+                      >
+                        <Icon size={13} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+          <li>
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="group/new flex aspect-[4/5] w-full flex-col items-center justify-center gap-3 rounded-2xl rounded-l-lg border border-dashed border-border text-sm text-secondary hover:border-accent hover:text-accent"
+            >
+              <Plus size={22} strokeWidth={1.5} className="transition-transform duration-500 group-hover/new:rotate-90" />
+              {notebooks?.length ? "New notebook" : "Create your first notebook"}
+            </button>
+          </li>
+        </ul>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        {(notebooks ?? []).map((nb) => {
-          const sealed = nb.isLocked && !unlockedNotebooks[nb.id];
-          const sections = nb.sections ?? [];
-          const pages = sections.reduce((n, s) => n + (s.pages ?? []).length, 0);
-          return (
-            <div
-              key={nb.id}
-              className={clsx(
-                "group relative rounded-2xl border glass-strong p-5",
-                "hover:border-accent transition-all shadow-card hover:-translate-y-0.5 hover:shadow-pop",
-                "flex flex-col items-center text-center min-h-[168px]",
-                sealed ? "border-accent/30 bg-accent-soft/30" : "border-border"
-              )}
-              onMouseEnter={() => setHoverNb(nb)}
-            >
-              {/* Main control first in tab order; actions follow. */}
-              <button type="button" onClick={() => openNotebook(nb)} className="w-full flex flex-col items-center flex-1 justify-center">
-                <div className={clsx("h-11 w-11 rounded-2xl flex items-center justify-center", sealed ? "bg-surface-2" : "icon-well")}>
-                  {sealed ? (
-                    <Lock size={16} className="text-secondary" />
-                  ) : (
-                    <Book size={16} />
-                  )}
-                </div>
-                <h2 className="mt-4 text-sm font-semibold text-primary truncate w-full px-1">{nb.title}</h2>
-                <p className="mt-2">
-                  {sealed ? (
-                    <StatusChip tone="accent">Sealed</StatusChip>
-                  ) : (
-                    <StatusChip tone="muted">
-                      {sections.length} {sections.length === 1 ? "section" : "sections"} · {pages}{" "}
-                      {pages === 1 ? "page" : "pages"}
-                    </StatusChip>
-                  )}
-                </p>
-              </button>
-              <div className="row-actions absolute top-3 right-3 flex items-center gap-0.5">
-                <button
-                  type="button"
-                  title="Rename"
-                  className="p-1.5 rounded-md text-secondary hover:text-primary hover:bg-surface-2"
-                  onClick={() => setEditNb({ id: nb.id, title: nb.title })}
-                >
-                  <Pencil size={14} />
-                </button>
-                {!nb.isLocked && (
-                  <button
-                    type="button"
-                    title="Lock notebook"
-                    className="p-1.5 rounded-md text-secondary hover:text-primary hover:bg-surface-2"
-                    onClick={() => setLockNb(nb)}
-                  >
-                    <LockOpen size={14} />
-                  </button>
-                )}
-                {nb.isLocked && unlockedNotebooks[nb.id] && (
-                  <button
-                    type="button"
-                    title="Re-lock for this session"
-                    className="p-1.5 rounded-md text-secondary hover:text-primary hover:bg-surface-2"
-                    onClick={() =>
-                      unlockStore.relockNotebook(
-                        nb.id,
-                        (nb.sections ?? []).map((s) => s.id)
-                      )
-                    }
-                  >
-                    <Lock size={14} />
-                  </button>
-                )}
-                {nb.isLocked && (
-                  <button
-                    type="button"
-                    title="Remove password"
-                    className="p-1.5 rounded-md text-secondary hover:text-primary hover:bg-surface-2"
-                    onClick={() => setRemoveLockNb(nb)}
-                  >
-                    <ShieldOff size={14} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  title="Delete notebook"
-                  className="p-1.5 rounded-md text-secondary hover:text-danger hover:bg-surface-2"
-                  onClick={() => setDeleteNb(nb)}
-                >
-                  <Trash2 size={14} />
-                </button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent title="New notebook">
-          <div className="space-y-3">
-            <Input
-              autoFocus
-              placeholder="Title"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              className="text-center"
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && title.trim()) create.mutate();
-              }}
-            />
-            <Button className="w-full" disabled={!title.trim() || create.isPending} onClick={() => create.mutate()}>
-              Create
-            </Button>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={editNb !== null} onOpenChange={(o) => !o && setEditNb(null)}>
-        <DialogContent title="Rename notebook">
-          {editNb && (
-            <div className="space-y-3">
-              <Input
-                autoFocus
-                placeholder="Title"
-                value={editNb.title}
-                onChange={(e) => setEditNb({ ...editNb, title: e.target.value })}
-                className="text-center"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && editNb.title.trim()) {
-                    rename.mutate({ id: editNb.id, title: editNb.title.trim() });
-                  }
-                }}
-              />
-              <div className="flex gap-2">
-                <Button className="flex-1" variant="ghost" onClick={() => setEditNb(null)}>
-                  Cancel
-                </Button>
-                <Button
-                  className="flex-1"
-                  variant="accent"
-                  disabled={!editNb.title.trim() || rename.isPending}
-                  onClick={() => rename.mutate({ id: editNb.id, title: editNb.title.trim() })}
-                >
-                  {rename.isPending ? "Saving…" : "Save"}
-                </Button>
-              </div>
-            </div>
-          )}
-        </DialogContent>
-      </Dialog>
-
-      <Dialog open={deleteNb !== null} onOpenChange={(o) => !o && setDeleteNb(null)}>
-        <DialogContent title="Delete notebook">
-          <div className="space-y-3 text-center">
-            <p className="text-sm text-secondary">
-              Delete “{deleteNb?.title}”? All sections and pages inside will be permanently removed.
-            </p>
-            <div className="flex gap-2">
-              <Button className="flex-1" variant="ghost" onClick={() => setDeleteNb(null)}>
-                Cancel
-              </Button>
-              <Button
-                className="flex-1"
-                disabled={remove.isPending}
-                onClick={() => deleteNb && remove.mutate(deleteNb.id)}
-              >
-                <span className="text-danger">{remove.isPending ? "Deleting…" : "Delete"}</span>
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
+      <TitleDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        heading="New notebook"
+        submitLabel="Create"
+        busy={create.isPending}
+        error={create.error}
+        onSubmit={(title) => create.mutate(title)}
+      />
+      <TitleDialog
+        open={editNb !== null}
+        onOpenChange={(o) => !o && setEditNb(null)}
+        heading="Rename notebook"
+        initial={editNb?.title}
+        submitLabel="Save"
+        busy={rename.isPending}
+        error={rename.error}
+        onSubmit={(title) => editNb && rename.mutate({ id: editNb.id, title })}
+      />
+      <ConfirmDialog
+        open={deleteNb !== null}
+        onOpenChange={(o) => !o && setDeleteNb(null)}
+        title="Delete notebook?"
+        message={`“${deleteNb?.title}” and all its sections and pages will be permanently removed.`}
+        confirmBusy={remove.isPending}
+        onConfirm={() => deleteNb && remove.mutate(deleteNb.id)}
+      />
 
       <PasswordDialog
         open={unlockNb !== null}
@@ -361,5 +263,30 @@ export default function Notebooks() {
         }}
       />
     </div>
+  );
+}
+
+/** Cover art drawn from the notebook itself: one nested frame per section. */
+function CoverMark({ rings }: { rings: number }) {
+  const count = Math.min(rings, 4);
+  return (
+    <svg viewBox="0 0 48 48" className="w-[52%] self-end text-accent" fill="none" stroke="currentColor" aria-hidden>
+      {Array.from({ length: count }, (_, i) => {
+        const size = 46 - i * 8.5;
+        return (
+          <rect
+            key={i}
+            x={24 - size / 2}
+            y={24 - size / 2}
+            width={size}
+            height={size}
+            rx={size * 0.17}
+            strokeWidth={1.2}
+            opacity={0.35 + (0.65 * (i + 1)) / count}
+          />
+        );
+      })}
+      <rect x={20.5} y={20.5} width={7} height={7} rx={1.2} fill="currentColor" stroke="none" />
+    </svg>
   );
 }

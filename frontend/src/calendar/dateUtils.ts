@@ -20,7 +20,7 @@ export function addMonths(d: Date, n: number): Date {
   return x;
 }
 
-export function startOfWeek(d: Date, weekStartsOn = 0): Date {
+function startOfWeek(d: Date, weekStartsOn = 0): Date {
   const x = startOfDay(d);
   const day = x.getDay();
   const diff = (day - weekStartsOn + 7) % 7;

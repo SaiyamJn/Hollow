@@ -29,10 +29,6 @@ module.exports = {
           from: { opacity: "0", transform: "translate(-50%, -50%) scale(0.96)" },
           to: { opacity: "1", transform: "translate(-50%, -50%) scale(1)" },
         },
-        "rise-in": {
-          from: { opacity: "0", transform: "translateY(6px)" },
-          to: { opacity: "1", transform: "translateY(0)" },
-        },
         "palette-in": {
           from: { opacity: "0", transform: "translate(-50%, -10px)" },
           to: { opacity: "1", transform: "translate(-50%, 0)" },

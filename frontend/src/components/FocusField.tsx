@@ -64,24 +64,6 @@ export function FocusField({
   );
 }
 
-/** Small list-row marker. */
-export function FocusDot({
-  focus,
-  className,
-}: {
-  focus: TaskFocus | string | null | undefined;
-  className?: string;
-}) {
-  const id = normalizeFocus(focus);
-  if (id === "none") return null;
-  return (
-    <span
-      title={FOCUS_META[id].hint}
-      className={clsx("inline-block h-2 w-2 rounded-full shrink-0", FOCUS_DOT[id], className)}
-    />
-  );
-}
-
 export function FocusChip({
   focus,
   className,
@@ -93,14 +75,8 @@ export function FocusChip({
   if (id === "none") return null;
   return (
     <span
-      className={clsx(
-        "status-chip shrink-0",
-        id === "critical" && "status-chip-danger",
-        id === "steady" && "status-chip-accent",
-        id === "swift" && "status-chip-warn",
-        id === "quiet" && "status-chip-muted",
-        className
-      )}
+      title={FOCUS_META[id].hint}
+      className={clsx("inline-flex shrink-0 items-center gap-1.5 text-xs text-secondary", className)}
     >
       <span className={clsx("h-1.5 w-1.5 rounded-full", FOCUS_DOT[id])} />
       {FOCUS_META[id].label}
