@@ -9,6 +9,7 @@ import {
 } from "../lib/api";
 import { deleteSecureItem, getSecureItem, setSecureItem } from "../lib/secureStorage";
 import { queryClient } from "../lib/queryClient";
+import { disconnectSocket } from "../lib/socket";
 import { clearAllScheduledReminders } from "../lib/notifications";
 import type { User } from "../lib/types";
 
@@ -131,6 +132,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await deleteSecureItem(TOKEN_KEY);
     await deleteSecureItem(USER_KEY);
     setApiToken(null);
+    // Drop the realtime connection too: it stays authenticated as this user until closed.
+    disconnectSocket();
     setUser(null);
     setStatus("signedOut");
   }
