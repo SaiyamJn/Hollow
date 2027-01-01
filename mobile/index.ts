@@ -1,9 +1,6 @@
-import { registerRootComponent } from 'expo';
-import './src/lib/notifications';
+import { registerRootComponent } from "expo";
+// First: Android also starts this file without the app, to answer a notification.
+import "./src/reminders";
+import App from "./App";
 
-import App from './App';
-
-// registerRootComponent calls AppRegistry.registerComponent('main', () => App);
-// It also ensures that whether you load the app in Expo Go or in a native build,
-// the environment is set up appropriately
 registerRootComponent(App);

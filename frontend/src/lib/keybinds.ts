@@ -1,164 +1,102 @@
 import { create } from "zustand";
 
-export type KeybindId =
-  | "palette"
-  | "home"
-  | "notebooks"
-  | "tasks"
-  | "quickNotes"
-  | "daily"
-  | "graph"
-  | "settings"
-  | "focus"
-  | "theme"
-  | "escape";
-
 export interface KeyCombo {
-  /** Normalized key: a-z, 0-9, escape, comma, backslash, slash, period, etc. */
   key: string;
-  /** Ctrl (Win/Linux) or Cmd (Mac) */
+  /** Ctrl, or Cmd on a Mac */
   mod?: boolean;
   shift?: boolean;
   alt?: boolean;
 }
 
-export interface KeybindDef {
-  id: KeybindId;
-  label: string;
-  /** Fires even while typing in inputs (palette / escape). */
-  always?: boolean;
+export const SHORTCUTS = [
+  { id: "palette", label: "Search and commands", combo: { key: "k", mod: true } },
+  { id: "home", label: "Go to Home", combo: { key: "1", mod: true } },
+  { id: "notebooks", label: "Go to Notebooks", combo: { key: "2", mod: true } },
+  { id: "quickNotes", label: "Go to Quick notes", combo: { key: "3", mod: true } },
+  { id: "tasks", label: "Go to Tasks", combo: { key: "4", mod: true } },
+  { id: "graph", label: "Go to Map", combo: { key: "5", mod: true } },
+  { id: "daily", label: "Open today's journal", combo: { key: "d", mod: true } },
+  { id: "settings", label: "Open Settings", combo: { key: ",", mod: true } },
+  { id: "focus", label: "Focus mode", combo: { key: "\\", mod: true } },
+  { id: "theme", label: "Switch light and dark", combo: { key: "l", mod: true, shift: true } },
+] as const satisfies readonly { id: string; label: string; combo: KeyCombo }[];
+
+export type ShortcutId = (typeof SHORTCUTS)[number]["id"];
+type Binds = Record<ShortcutId, KeyCombo>;
+
+const KEY = "hollow-keybinds-v2";
+const defaults = Object.fromEntries(SHORTCUTS.map((s) => [s.id, s.combo])) as Binds;
+const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
+
+const normalize = (key: string) => (key === " " ? "space" : key.toLowerCase());
+const same = (a: KeyCombo, b: KeyCombo) =>
+  a.key === b.key && !!a.mod === !!b.mod && !!a.shift === !!b.shift && !!a.alt === !!b.alt;
+
+/** The combination in a key event, or null while only modifiers are down. */
+export function comboFrom(e: KeyboardEvent): KeyCombo | null {
+  const key = normalize(e.key);
+  if (["control", "meta", "alt", "shift"].includes(key)) return null;
+  return { key, mod: e.ctrlKey || e.metaKey, shift: e.shiftKey, alt: e.altKey };
 }
 
-export const KEYBIND_DEFS: KeybindDef[] = [
-  { id: "palette", label: "Open command palette", always: true },
-  { id: "home", label: "Go home" },
-  { id: "notebooks", label: "Go to notebooks" },
-  { id: "tasks", label: "Go to tasks" },
-  { id: "quickNotes", label: "Go to quick notes" },
-  { id: "graph", label: "Go to links / graph" },
-  { id: "daily", label: "Open today's daily note" },
-  { id: "settings", label: "Open settings" },
-  { id: "focus", label: "Toggle focus mode" },
-  { id: "theme", label: "Toggle light / dark theme" },
-  { id: "escape", label: "Close action / go back in notebooks", always: true },
-];
-
-const DEFAULT_KEYBINDS: Record<KeybindId, KeyCombo> = {
-  palette: { key: "k", mod: true },
-  home: { key: "1", mod: true },
-  notebooks: { key: "2", mod: true },
-  tasks: { key: "4", mod: true },
-  quickNotes: { key: "3", mod: true },
-  graph: { key: "5", mod: true },
-  daily: { key: "d", mod: true },
-  settings: { key: ",", mod: true },
-  focus: { key: "\\", mod: true },
-  theme: { key: "l", mod: true, shift: true },
-  escape: { key: "escape" },
+const NAMES: Record<string, string> = {
+  space: "Space",
+  arrowup: "↑",
+  arrowdown: "↓",
+  arrowleft: "←",
+  arrowright: "→",
 };
 
-// Bumped so remapped nav defaults don't collide with older saved binds.
-const STORAGE_KEY = "hollow-keybinds-v2";
-const isMac = typeof navigator !== "undefined" && /MAC|IPHONE|IPAD/.test(navigator.platform.toUpperCase());
-
-function normalizeKey(key: string): string {
-  if (key === "Escape") return "escape";
-  if (key === ",") return ",";
-  if (key === ".") return ".";
-  if (key === "/") return "/";
-  if (key === "\\") return "\\";
-  if (key === " ") return "space";
-  if (key.length === 1) return key.toLowerCase();
-  return key.toLowerCase();
+export function comboKeys({ key, mod, shift, alt }: KeyCombo): string[] {
+  return [
+    ...(mod ? [isMac ? "⌘" : "Ctrl"] : []),
+    ...(alt ? [isMac ? "⌥" : "Alt"] : []),
+    ...(shift ? [isMac ? "⇧" : "Shift"] : []),
+    NAMES[key] ?? (key.length === 1 ? key.toUpperCase() : key[0].toUpperCase() + key.slice(1)),
+  ];
 }
 
-function displayKey(key: string): string {
-  const map: Record<string, string> = {
-    escape: "Esc",
-    ",": ",",
-    ".": ".",
-    "/": "/",
-    "\\": "\\",
-    space: "Space",
-    arrowup: "↑",
-    arrowdown: "↓",
-    arrowleft: "←",
-    arrowright: "→",
-  };
-  if (map[key]) return map[key];
-  return key.length === 1 ? key.toUpperCase() : key;
+interface Keybinds {
+  binds: Binds;
+  /** Returns the shortcut already using these keys, if any. */
+  setBind: (id: ShortcutId, combo: KeyCombo) => ShortcutId | null;
+  reset: () => void;
 }
 
-export function formatCombo(combo: KeyCombo): string {
-  const parts: string[] = [];
-  if (combo.mod) parts.push(isMac ? "⌘" : "Ctrl");
-  if (combo.alt) parts.push(isMac ? "⌥" : "Alt");
-  if (combo.shift) parts.push(isMac ? "⇧" : "Shift");
-  parts.push(displayKey(combo.key));
-  return parts.join(" ");
-}
-
-export function comboFromEvent(e: KeyboardEvent): KeyCombo | null {
-  const key = normalizeKey(e.key);
-  // Ignore bare modifier presses
-  if (["control", "meta", "alt", "shift"].includes(key)) return null;
-  const mod = e.ctrlKey || e.metaKey;
-  return {
-    key,
-    ...(mod ? { mod: true } : {}),
-    ...(e.shiftKey ? { shift: true } : {}),
-    ...(e.altKey ? { alt: true } : {}),
-  };
-}
-
-export function matchesCombo(e: KeyboardEvent, combo: KeyCombo): boolean {
-  const key = normalizeKey(e.key);
-  if (key !== combo.key) return false;
-  const hasMod = e.ctrlKey || e.metaKey;
-  if (!!combo.mod !== hasMod) return false;
-  if (!!combo.shift !== e.shiftKey) return false;
-  if (!!combo.alt !== e.altKey) return false;
-  return true;
-}
-
-function comboEquals(a: KeyCombo, b: KeyCombo): boolean {
-  return a.key === b.key && !!a.mod === !!b.mod && !!a.shift === !!b.shift && !!a.alt === !!b.alt;
-}
-
-function loadKeybinds(): Record<KeybindId, KeyCombo> {
+export const useKeybinds = create<Keybinds>()((set, get) => {
+  let saved: Partial<Binds> = {};
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_KEYBINDS };
-    const parsed = JSON.parse(raw) as Partial<Record<KeybindId, KeyCombo>>;
-    return { ...DEFAULT_KEYBINDS, ...parsed };
+    if (typeof window !== "undefined") saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
   } catch {
-    return { ...DEFAULT_KEYBINDS };
+    // unreadable: use the defaults
   }
+  const ids = SHORTCUTS.map((s) => s.id);
+  return {
+    binds: { ...defaults, ...Object.fromEntries(ids.flatMap((id) => (saved[id]?.key ? [[id, saved[id]]] : []))) },
+    setBind: (id, combo) => {
+      const { binds } = get();
+      const taken = ids.find((other) => other !== id && same(binds[other], combo));
+      if (taken) return taken;
+      const next = { ...binds, [id]: combo };
+      localStorage.setItem(KEY, JSON.stringify(next));
+      set({ binds: next });
+      return null;
+    },
+    reset: () => {
+      localStorage.removeItem(KEY);
+      set({ binds: defaults });
+    },
+  };
+});
+
+export function shortcutFor(e: KeyboardEvent): ShortcutId | null {
+  const combo = comboFrom(e);
+  if (!combo) return null;
+  const { binds } = useKeybinds.getState();
+  return SHORTCUTS.find((s) => same(binds[s.id], combo))?.id ?? null;
 }
 
-interface KeybindsState {
-  binds: Record<KeybindId, KeyCombo>;
-  setBind: (id: KeybindId, combo: KeyCombo) => { ok: true } | { ok: false; conflict: KeybindId };
-  resetDefaults: () => void;
+/** True while a key press would edit text. */
+export function isTyping(target: EventTarget | null) {
+  return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
 }
-
-export const useKeybindsStore = create<KeybindsState>()((set, get) => ({
-  binds: loadKeybinds(),
-  setBind: (id, combo) => {
-    const current = get().binds;
-    // Find another action already using this combo
-    const conflict = (Object.keys(current) as KeybindId[]).find(
-      (other) => other !== id && comboEquals(current[other], combo)
-    );
-    if (conflict) return { ok: false, conflict };
-
-    const next = { ...current, [id]: combo };
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    set({ binds: next });
-    return { ok: true };
-  },
-  resetDefaults: () => {
-    localStorage.removeItem(STORAGE_KEY);
-    set({ binds: { ...DEFAULT_KEYBINDS } });
-  },
-}));

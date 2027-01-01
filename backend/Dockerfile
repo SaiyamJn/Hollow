@@ -1,29 +1,22 @@
-FROM node:20-alpine AS deps
+FROM node:24-alpine AS build
 WORKDIR /app
+# Prisma needs OpenSSL.
+RUN apk add --no-cache openssl
 COPY package.json package-lock.json ./
 RUN npm ci
-
-FROM node:20-alpine AS build
-WORKDIR /app
-# Prisma needs OpenSSL on Alpine.
-RUN apk add --no-cache openssl libc6-compat
-COPY --from=deps /app/node_modules ./node_modules
-COPY package.json package-lock.json ./
 COPY prisma ./prisma
+RUN npx prisma generate
 COPY tsconfig.json ./
 COPY src ./src
-RUN npx prisma generate
-RUN npm run build
+RUN npm run build && npm prune --omit=dev
 
-FROM node:20-alpine
+FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production
-RUN apk add --no-cache openssl libc6-compat
-COPY package.json package-lock.json ./
-COPY --from=deps /app/node_modules ./node_modules
+RUN apk add --no-cache openssl
+COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+COPY package.json docker-entrypoint.sh ./
 COPY prisma ./prisma
-COPY docker-entrypoint.sh /docker-entrypoint.sh
-RUN chmod +x /docker-entrypoint.sh && npx prisma generate
 EXPOSE 4000
-ENTRYPOINT ["/docker-entrypoint.sh"]
+ENTRYPOINT ["sh", "./docker-entrypoint.sh"]

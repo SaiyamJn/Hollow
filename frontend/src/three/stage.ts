@@ -1,65 +1,69 @@
-import { Color, PerspectiveCamera, Scene, WebGLRenderer, type Object3D } from "three";
+import { Color, NeutralToneMapping, PerspectiveCamera, Scene, WebGLRenderer, type Object3D } from "three";
 
 export interface Stage {
   scene: Scene;
   camera: PerspectiveCamera;
   renderer: WebGLRenderer;
-  /** True when the user asked for reduced motion: frames render only on demand. */
+  /** The person asked for less motion: change at once instead of animating. */
   still: boolean;
-  invalidate: () => void;
+  /** Draw again. Nothing is drawn while nothing changes. */
+  wake: () => void;
   dispose: () => void;
 }
 
-/** Reads a theme token (e.g. "--accent") as a three.js color. */
-export function token(name: string) {
-  return new Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim());
+interface StageOptions {
+  fov?: number;
+  /** Runs before each frame. Return true while something still moves. */
+  onFrame: (dt: number, time: number) => boolean;
+  /** Light or dark changed, and once at the start. */
+  onTheme: (dark: boolean) => void;
+  onResize?: (width: number, height: number) => void;
 }
 
-export const isDark = () => document.documentElement.classList.contains("dark");
+/** A theme token, e.g. "--accent", as a three.js colour. */
+export const token = (name: string) =>
+  new Color(getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888");
 
 /**
- * Transparent canvas that fills `host`: handles sizing, theme changes, pausing
- * off screen and GPU cleanup. Returns null when WebGL is unavailable.
+ * A transparent canvas filling `host`. It follows its size and the theme, stops
+ * when off screen or settled, and frees the GPU when it goes. Null without WebGL.
  */
-export function createStage(
-  host: HTMLElement,
-  {
-    fov = 35,
-    onFrame,
-    onTheme,
-  }: { fov?: number; onFrame: (dt: number, time: number) => void; onTheme: () => void }
-): Stage | null {
+export function createStage(host: HTMLElement, { fov = 30, onFrame, onTheme, onResize }: StageOptions): Stage | null {
   let renderer: WebGLRenderer;
   try {
     renderer = new WebGLRenderer({ antialias: true, alpha: true, powerPreference: "low-power" });
   } catch {
     return null;
   }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.domElement.className = "absolute inset-0 h-full w-full";
-  host.prepend(renderer.domElement);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.toneMapping = NeutralToneMapping;
+  const canvas = renderer.domElement;
+  canvas.className = "absolute inset-0 size-full";
+  canvas.setAttribute("aria-hidden", "true");
+  host.prepend(canvas);
 
   const scene = new Scene();
-  const camera = new PerspectiveCamera(fov, 1, 0.1, 200);
-  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const camera = new PerspectiveCamera(fov, 1, 0.1, 100);
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   let frame = 0;
   let last = 0;
   let time = 0;
   let visible = true;
 
-  function render(now: number) {
+  function draw(now: number) {
     frame = 0;
-    // Clamp so returning to a background tab doesn't jump the animation.
-    const dt = last ? Math.min((now - last) / 1000, 0.05) : 0;
+    // A tab that was away for a minute shouldn't jump a minute ahead.
+    const dt = last ? Math.min((now - last) / 1000, 0.05) : 1 / 60;
     last = now;
     time += dt;
-    onFrame(dt, time);
+    const moving = onFrame(dt, time);
     renderer.render(scene, camera);
-    if (!still) invalidate();
+    if (moving && !still) wake();
+    else last = 0;
   }
-  function invalidate() {
-    if (!frame && visible) frame = requestAnimationFrame(render);
+  function wake() {
+    if (!frame && visible) frame = requestAnimationFrame(draw);
   }
 
   const resize = new ResizeObserver(() => {
@@ -68,46 +72,54 @@ export function createStage(
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    invalidate();
+    onResize?.(w, h);
+    wake();
   });
   resize.observe(host);
 
   const onScreen = new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
-    last = 0;
-    invalidate();
+    wake();
   });
   onScreen.observe(host);
 
-  const themeWatch = new MutationObserver(() => {
-    onTheme();
-    invalidate();
+  const isDark = () => document.documentElement.classList.contains("dark");
+  const theme = new MutationObserver(() => {
+    onTheme(isDark());
+    wake();
   });
-  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  theme.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  // The caller is still building the scene.
+  queueMicrotask(() => {
+    onTheme(isDark());
+    wake();
+  });
 
   return {
     scene,
     camera,
     renderer,
     still,
-    invalidate,
+    wake,
     dispose() {
-      cancelAnimationFrame(frame);
       visible = false;
+      cancelAnimationFrame(frame);
       resize.disconnect();
       onScreen.disconnect();
-      themeWatch.disconnect();
+      theme.disconnect();
       scene.traverse((object) => {
         const { geometry, material } = object as Object3D & {
           geometry?: { dispose(): void };
-          material?: { dispose(): void } | { dispose(): void }[];
+          material?: { dispose(): void; map?: { dispose(): void } | null };
         };
         geometry?.dispose();
-        if (material) [material].flat().forEach((m) => m.dispose());
+        material?.map?.dispose();
+        material?.dispose();
       });
+      scene.environment?.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
-      renderer.domElement.remove();
+      canvas.remove();
     },
   };
 }

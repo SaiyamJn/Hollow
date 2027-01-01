@@ -1,167 +1,122 @@
-import type { Task } from "./types";
-import type { TaskMutationResult } from "./api";
-import { nextFutureDueAt, withinRepeatBounds } from "./taskRepeat";
+import { nextFutureDueAt, withinRepeatBounds } from "./repeat";
+import type { NewTask, Task, TaskPatch, TaskResult } from "./types";
 
-function pendingSpawnId(taskId: string) {
-  return `__pending__${taskId}`;
-}
+/** Something done to a task. Plain data, so it can wait in storage until there is a connection. */
+export type TaskChange =
+  | { do: "create"; id: string; at: string; input: NewTask }
+  | { do: "update"; id: string; patch: TaskPatch }
+  | { do: "delete"; id: string }
+  /** Carries the task, to show it again right away. */
+  | { do: "restore"; id: string; task: Task };
 
-function patchFields(t: Task, patch: Partial<Task>): Task {
+const PENDING = "pending:";
+/** A next occurrence we expect the server to create. It can't be edited until it has a real id. */
+export const isPending = (task: { id: string }) => task.id.startsWith(PENDING);
+
+function nextOccurrence(task: Task): Task | null {
+  if (!task.repeatRule || !task.dueAt) return null;
+  const due = new Date(task.dueAt);
+  const next = nextFutureDueAt(due, task.repeatRule, task.repeatDays, task.repeatInterval, due);
+  const counted = task.repeatEnd === "after";
+  const left = counted && task.repeatCount != null ? task.repeatCount - 1 : null;
+  if (counted && (left ?? 0) < 1) return null;
+  if (!withinRepeatBounds(next, { end: task.repeatEnd, until: task.repeatUntil })) return null;
   return {
-    ...t,
-    ...patch,
-    ...(patch.done !== undefined
-      ? { completedAt: patch.done ? new Date().toISOString() : null }
-      : {}),
+    ...task,
+    id: PENDING + task.id,
+    done: false,
+    completedAt: null,
+    spawnedTaskId: null,
+    dueAt: next.toISOString(),
+    repeatCount: left,
+    subtasks: [],
   };
 }
 
-/**
- * Optimistically apply a task update (including repeating-task completion & rollback)
- * so Calendar and Tasks lists don't drop future occurrences or show duplicates.
- */
-export function optimisticTaskUpdate(
-  old: Task[] | undefined,
-  id: string,
-  patch: Partial<Task>
-): Task[] {
-  if (!old) return [];
-
-  let nextSpawnForTop: Task | null = null;
-  let removeId: string | null = null;
-
-  const updated = old.map((t) => {
-    if (t.id === id) {
-      let nextTask = patchFields(t, patch);
-      if (patch.done === true && !t.done && nextTask.repeatRule && nextTask.dueAt && !t.spawnedTaskId) {
-        const due = new Date(nextTask.dueAt);
-        const nextDue = nextFutureDueAt(
-          due,
-          nextTask.repeatRule,
-          nextTask.repeatDays ?? null,
-          nextTask.repeatInterval ?? 1,
-          due
-        );
-        const remaining =
-          nextTask.repeatEnd === "after" && nextTask.repeatCount != null
-            ? nextTask.repeatCount - 1
-            : nextTask.repeatCount ?? null;
-        const ok = withinRepeatBounds(nextDue, {
-          end: nextTask.repeatEnd ?? null,
-          until: nextTask.repeatUntil ?? null,
-          count: nextTask.repeatEnd === "after" ? (nextTask.repeatCount ?? 0) : null,
-          occurrenceIndex: 1,
-        });
-        const afterOk = nextTask.repeatEnd !== "after" || (remaining != null && remaining >= 1);
-        if (ok && afterOk) {
-          const tempId = pendingSpawnId(t.id);
-          nextTask = { ...nextTask, spawnedTaskId: tempId };
-          nextSpawnForTop = {
-            ...nextTask,
-            id: tempId,
-            done: false,
-            completedAt: null,
-            spawnedTaskId: null,
-            dueAt: nextDue.toISOString(),
-            repeatCount: nextTask.repeatEnd === "after" ? remaining : null,
-            subtasks: [],
-          };
-        }
-      } else if (patch.done === false && t.done && t.spawnedTaskId) {
-        const linked = old.find((x) => x.id === t.spawnedTaskId);
-        if (!linked || !linked.done) {
-          removeId = t.spawnedTaskId;
-          nextTask = { ...nextTask, spawnedTaskId: null };
-        }
-      }
-      return nextTask;
-    }
-
-    if (t.subtasks?.some((s) => s.id === id)) {
-      let nextSubtasks = t.subtasks.map((s) => (s.id === id ? patchFields(s, patch) : s));
-      const target = t.subtasks.find((s) => s.id === id)!;
-      const merged = patchFields(target, patch);
-      if (patch.done === true && !target.done && merged.repeatRule && merged.dueAt && !target.spawnedTaskId) {
-        const due = new Date(merged.dueAt);
-        const nextDue = nextFutureDueAt(
-          due,
-          merged.repeatRule,
-          merged.repeatDays ?? null,
-          merged.repeatInterval ?? 1,
-          due
-        );
-        const remaining =
-          merged.repeatEnd === "after" && merged.repeatCount != null
-            ? merged.repeatCount - 1
-            : merged.repeatCount ?? null;
-        const ok = withinRepeatBounds(nextDue, {
-          end: merged.repeatEnd ?? null,
-          until: merged.repeatUntil ?? null,
-          count: merged.repeatEnd === "after" ? (merged.repeatCount ?? 0) : null,
-          occurrenceIndex: 1,
-        });
-        const afterOk = merged.repeatEnd !== "after" || (remaining != null && remaining >= 1);
-        if (ok && afterOk) {
-          const tempId = pendingSpawnId(target.id);
-          nextSubtasks = nextSubtasks
-            .map((s) => (s.id === id ? { ...s, spawnedTaskId: tempId } : s))
-            .concat({
-              ...merged,
-              id: tempId,
-              done: false,
-              completedAt: null,
-              spawnedTaskId: null,
-              dueAt: nextDue.toISOString(),
-              repeatCount: merged.repeatEnd === "after" ? remaining : null,
-              subtasks: [],
-            });
-        }
-      } else if (patch.done === false && target.done && target.spawnedTaskId) {
-        const linkedSub = t.subtasks.find((s) => s.id === target.spawnedTaskId);
-        if (!linkedSub || !linkedSub.done) {
-          nextSubtasks = nextSubtasks
-            .filter((s) => s.id !== target.spawnedTaskId)
-            .map((s) => (s.id === id ? { ...s, spawnedTaskId: null } : s));
-        }
-      }
-      return { ...t, subtasks: nextSubtasks };
-    }
-
-    return t;
-  });
-
-  let final = removeId ? updated.filter((t) => t.id !== removeId) : updated;
-  if (nextSpawnForTop) {
-    final = [...final.filter((t) => t.id !== nextSpawnForTop!.id), nextSpawnForTop];
+/** Show a change right away, including what completing or reopening a repeating task does. */
+function applyPatch(tasks: Task[], id: string, patch: TaskPatch): Task[] {
+  const current = tasks.find((t) => t.id === id);
+  if (!current) {
+    return tasks.map((t) =>
+      t.subtasks?.some((s) => s.id === id) ? { ...t, subtasks: applyPatch(t.subtasks, id, patch) } : t
+    );
   }
-  return final;
+  const next: Task = { ...current, ...patch };
+  if (patch.done !== undefined) next.completedAt = patch.done ? new Date().toISOString() : null;
+
+  let others = tasks;
+  let spawned: Task | null = null;
+  if (patch.done === true && !current.done && !current.spawnedTaskId) {
+    spawned = nextOccurrence(next);
+    if (spawned) next.spawnedTaskId = spawned.id;
+  } else if (patch.done === false && current.done && current.spawnedTaskId) {
+    const follow = tasks.find((t) => t.id === current.spawnedTaskId);
+    if (!follow?.done) {
+      others = tasks.filter((t) => t.id !== current.spawnedTaskId);
+      next.spawnedTaskId = null;
+    }
+  }
+  return [...others.map((t) => (t.id === id ? next : t)), ...(spawned ? [spawned] : [])];
 }
 
-/** Reconcile server mutation response (`spawnedTask`, `rolledBackTaskId`) cleanly into cache. */
-export function reconcileTaskMutation(old: Task[] | undefined, result: TaskMutationResult): Task[] {
-  const { spawnedTask, rolledBackTaskId, ...cleanTask } = result;
-  const tempId = pendingSpawnId(cleanTask.id);
-  const removeIds = new Set<string>([tempId]);
-  if (rolledBackTaskId) removeIds.add(rolledBackTaskId);
+const blank: Omit<Task, "id" | "createdAt"> = {
+  title: "",
+  description: "",
+  group: "",
+  done: false,
+  completedAt: null,
+  starred: false,
+  focus: "none",
+  dueAt: null,
+  repeatRule: null,
+  repeatDays: null,
+  repeatInterval: 1,
+  repeatEnd: null,
+  repeatUntil: null,
+  repeatCount: null,
+  spawnedTaskId: null,
+  parentTaskId: null,
+  subtasks: [],
+  deletedAt: null,
+};
 
-  let next = (old ?? [])
-    .filter((t) => !removeIds.has(t.id))
+function insert(tasks: Task[], task: Task): Task[] {
+  if (flatten(tasks).some((t) => t.id === task.id)) return tasks;
+  if (!task.parentTaskId) return [task, ...tasks];
+  return tasks.map((t) => (t.id === task.parentTaskId ? { ...t, subtasks: [...(t.subtasks ?? []), task] } : t));
+}
+
+/** Show a change before the server has it. Doing it again changes nothing. */
+export function applyChange(tasks: Task[], change: TaskChange): Task[] {
+  switch (change.do) {
+    case "create": {
+      const given = Object.fromEntries(Object.entries(change.input).filter(([, value]) => value !== undefined));
+      return insert(tasks, { ...blank, ...given, id: change.id, createdAt: change.at });
+    }
+    case "update":
+      return applyPatch(tasks, change.id, change.patch);
+    case "delete":
+      return removeFrom(tasks, change.id);
+    case "restore":
+      return insert(tasks, change.task);
+  }
+}
+
+/** Replace our guess with what the server actually did. */
+export function applyResult(tasks: Task[], result: TaskResult, parentId: string | null = null): Task[] {
+  const { spawnedTask, rolledBackTaskId, ...task } = result;
+  const list = tasks
+    .filter((t) => t.id !== PENDING + task.id && t.id !== rolledBackTaskId && t.id !== spawnedTask?.id)
     .map((t) => {
-      let row = t.id === cleanTask.id ? { ...t, ...cleanTask } : t;
-      if (row.subtasks) {
-        let subs = row.subtasks
-          .filter((s) => !removeIds.has(s.id))
-          .map((s) => (s.id === cleanTask.id ? { ...s, ...cleanTask } : s));
-        if (spawnedTask && spawnedTask.parentTaskId === row.id) {
-          subs = [...subs.filter((s) => s.id !== spawnedTask.id), spawnedTask];
-        }
-        row = { ...row, subtasks: subs };
-      }
-      return row;
+      if (t.id === task.id) return { ...t, ...task };
+      return t.subtasks?.length ? { ...t, subtasks: applyResult(t.subtasks, result, t.id) } : t;
     });
-
-  if (spawnedTask && !spawnedTask.parentTaskId) {
-    next = [...next.filter((t) => t.id !== spawnedTask.id), spawnedTask];
-  }
-  return next;
+  return spawnedTask && spawnedTask.parentTaskId === parentId ? [...list, spawnedTask] : list;
 }
+
+const removeFrom = (tasks: Task[], id: string): Task[] =>
+  tasks.filter((t) => t.id !== id).map((t) => ({ ...t, subtasks: t.subtasks?.filter((s) => s.id !== id) }));
+
+/** Tasks and their subtasks in one list. */
+export const flatten = (tasks: Task[] | undefined): Task[] =>
+  (tasks ?? []).flatMap((t) => [t, ...(t.subtasks ?? [])]);

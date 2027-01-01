@@ -29,6 +29,8 @@ model AuthSession {
   deviceName String
   platform   String
   client     String
+  /// Random id kept by the browser or app, so signing in again replaces this row
+  deviceId   String?
   ip         String?
   createdAt  DateTime  @default(now())
   lastSeenAt DateTime  @default(now())
@@ -41,29 +43,33 @@ model AuthSession {
 model Notebook {
   id           String    @id @default(uuid())
   title        String
-  owner        User      @relation(fields: [ownerId], references: [id])
+  owner        User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   ownerId      String
   isLocked     Boolean   @default(false)
   passwordHash String?
   salt         String?
   sections     Section[]
   createdAt    DateTime  @default(now())
+  /// Soft-delete: purged permanently 7 days after this timestamp
+  deletedAt    DateTime?
 
   @@index([ownerId])
 }
 
 model Section {
-  id           String   @id @default(uuid())
+  id           String    @id @default(uuid())
   title        String
-  notebook     Notebook @relation(fields: [notebookId], references: [id])
+  notebook     Notebook  @relation(fields: [notebookId], references: [id], onDelete: Cascade)
   notebookId   String
-  isLocked     Boolean  @default(false)
+  isLocked     Boolean   @default(false)
   passwordHash String?
   salt         String?
   /// Higher = nearer the top within a notebook
-  sortOrder    Int      @default(0)
+  sortOrder    Int       @default(0)
   pages        Page[]
-  createdAt    DateTime @default(now())
+  createdAt    DateTime  @default(now())
+  /// Soft-delete: purged permanently 7 days after this timestamp
+  deletedAt    DateTime?
 
   @@index([notebookId])
 }
@@ -74,7 +80,7 @@ model Page {
   id            String        @id @default(uuid())
   title         String
   content       String        @default("")
-  section       Section       @relation(fields: [sectionId], references: [id])
+  section       Section       @relation(fields: [sectionId], references: [id], onDelete: Cascade)
   sectionId     String
   /// Lower = nearer the top within a section (new pages append at the bottom)
   sortOrder     Int           @default(0)
@@ -83,7 +89,8 @@ model Page {
   incomingLinks PageLink[]    @relation("TargetPage")
   docState      PageDocState?
   uploads       PageUpload[]
-  updatedAt     DateTime      @updatedAt
+  /// Last edit of the title or content. Set by hand so moves, locks and reorders don't count.
+  updatedAt     DateTime      @default(now())
   createdAt     DateTime      @default(now())
   /// Soft-delete — purged permanently 7 days after this timestamp
   deletedAt     DateTime?
@@ -95,14 +102,14 @@ model Page {
 
 /// Files embedded in BlockNote page content (images, attachments).
 model PageUpload {
-  id          String   @id @default(uuid())
-  page        Page     @relation(fields: [pageId], references: [id], onDelete: Cascade)
-  pageId      String
-  filename    String
-  mimeType    String
-  size        Int
-  storageKey  String
-  createdAt   DateTime @default(now())
+  id         String   @id @default(uuid())
+  page       Page     @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  pageId     String
+  filename   String
+  mimeType   String
+  size       Int
+  storageKey String
+  createdAt  DateTime @default(now())
 
   @@index([pageId])
 }
@@ -112,17 +119,19 @@ model PageUpload {
 // content) when the section is locked.
 model PageDocState {
   pageId    String   @id
-  page      Page     @relation(fields: [pageId], references: [id])
+  page      Page     @relation(fields: [pageId], references: [id], onDelete: Cascade)
   state     String
+  /// Identifies one CRDT history. Clients only merge offline edits into the same one.
+  epoch     String   @default(uuid())
   updatedAt DateTime @updatedAt
 }
 
 // Obsidian-style [[links]] between pages, used for backlinks + graph view
 model PageLink {
   id           String @id @default(uuid())
-  sourcePage   Page   @relation("SourcePage", fields: [sourcePageId], references: [id])
+  sourcePage   Page   @relation("SourcePage", fields: [sourcePageId], references: [id], onDelete: Cascade)
   sourcePageId String
-  targetPage   Page   @relation("TargetPage", fields: [targetPageId], references: [id])
+  targetPage   Page   @relation("TargetPage", fields: [targetPageId], references: [id], onDelete: Cascade)
   targetPageId String
 
   @@index([sourcePageId])
@@ -146,9 +155,11 @@ model QuickNote {
   sortOrder Int       @default(0)
   /// Soft-delete — purged permanently 7 days after this timestamp
   deletedAt DateTime?
-  owner     User      @relation(fields: [ownerId], references: [id])
+  owner     User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   ownerId   String
   createdAt DateTime  @default(now())
+  /// When the text last changed. Pinning, colouring and sorting don't count.
+  updatedAt DateTime  @default(now())
 
   @@index([ownerId])
   @@index([ownerId, deletedAt])
@@ -156,38 +167,38 @@ model QuickNote {
 
 // Google Tasks-style tasks, with subtasks and optional due dates
 model Task {
-  id           String    @id @default(uuid())
-  title        String
-  description  String    @default("")
-  group        String    @default("")
-  done         Boolean   @default(false)
-  completedAt  DateTime?
-  starred      Boolean   @default(false)
+  id             String    @id @default(uuid())
+  title          String
+  description    String    @default("")
+  group          String    @default("")
+  done           Boolean   @default(false)
+  completedAt    DateTime?
+  starred        Boolean   @default(false)
   /// none | critical | steady | swift | quiet — important×urgent focus class
-  focus        String    @default("none")
-  dueAt        DateTime?
+  focus          String    @default("none")
+  dueAt          DateTime?
   /// daily | weekly | monthly | yearly — only meaningful when dueAt is set
-  repeatRule   String?
+  repeatRule     String?
   /// JSON array of weekdays 0=Sun…6=Sat when weekly (e.g. "[1,3,5]")
-  repeatDays   String?
+  repeatDays     String?
   /// Every N units of repeatRule (default 1)
   repeatInterval Int       @default(1)
   /// never | on | after — null treated as never
-  repeatEnd    String?
+  repeatEnd      String?
   /// End date when repeatEnd = on
-  repeatUntil  DateTime?
+  repeatUntil    DateTime?
   /// Remaining occurrences (incl. current) when repeatEnd = after
-  repeatCount  Int?
+  repeatCount    Int?
   /// Next occurrence task created when this recurring task was completed
-  spawnedTaskId String?
-  owner        User      @relation(fields: [ownerId], references: [id])
-  ownerId      String
-  parentTask   Task?     @relation("SubTasks", fields: [parentTaskId], references: [id])
-  parentTaskId String?
-  subtasks     Task[]    @relation("SubTasks")
+  spawnedTaskId  String?
+  owner          User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  ownerId        String
+  parentTask     Task?     @relation("SubTasks", fields: [parentTaskId], references: [id], onDelete: Cascade)
+  parentTaskId   String?
+  subtasks       Task[]    @relation("SubTasks")
   /// Soft-delete — purged permanently 7 days after this timestamp
-  deletedAt    DateTime?
-  createdAt    DateTime  @default(now())
+  deletedAt      DateTime?
+  createdAt      DateTime  @default(now())
 
   @@index([ownerId, parentTaskId])
   @@index([ownerId, deletedAt])

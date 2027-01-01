@@ -1,0 +1,202 @@
+/* The writing surface. BlockNote brings the behaviour, Hollow the looks. */
+
+:root {
+  --draw-0: #18181b;
+  --draw-1: #0cb879;
+  --draw-2: #f43f5e;
+  --draw-3: #0284c7;
+  --draw-4: #d97706;
+  --draw-5: #7c3aed;
+}
+.dark {
+  --draw-0: #f4f4f5;
+  --draw-1: #5ee9b5;
+  --draw-2: #fb7185;
+  --draw-3: #38bdf8;
+  --draw-4: #fbbf24;
+  --draw-5: #a78bfa;
+}
+.draw-dots {
+  background-image: radial-gradient(var(--line) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+/* Two classes, so this wins over the theme's own light and dark values. */
+.bn-root.bn-root.bn-root {
+  --bn-font-family-default: var(--font-ui);
+  --bn-text-color-primary: var(--ink);
+  --bn-background-color-editor: transparent;
+  --bn-text-color-menu: var(--ink);
+  --bn-background-color-menu: var(--raised);
+  --bn-text-color-tooltip: var(--opening);
+  --bn-background-color-tooltip: var(--ink);
+  --bn-text-color-hovered: var(--ink);
+  --bn-background-color-hovered: var(--well-strong);
+  --bn-text-color-selected: var(--ink);
+  --bn-background-color-selected: var(--well-strong);
+  --bn-text-color-disabled: var(--ink-3);
+  --bn-background-color-disabled: var(--well);
+  --bn-text-color-muted: var(--ink-3);
+  --bn-text-color-secondary: var(--ink-2);
+  --bn-text-color-placeholder: var(--ink-3);
+  --bn-background-color-muted: var(--well);
+  --bn-border-color: var(--line);
+  --bn-border-color-strong: var(--line-strong);
+  --bn-focus-ring-color: var(--accent);
+  --bn-accent-color: var(--accent-ink);
+  --bn-error-color: var(--danger);
+  --bn-error-background: var(--danger-wash);
+  --bn-radius-small: 7px;
+  --bn-radius-medium: 9px;
+  --bn-radius-large: 13px;
+  --bn-shadow-default: var(--raise);
+  --bn-shadow-subtle: var(--lift);
+  --bn-block-selection-background: var(--glow);
+  --bn-block-selection-border-color: color-mix(in oklab, var(--accent) 35%, transparent);
+  --bn-ui-base-z-index: 30;
+}
+
+.page-body .bn-editor {
+  padding: 0;
+  font-size: 1rem;
+  min-height: 42vh;
+  outline: none;
+}
+.page-body:has(.page-templates) .bn-editor { min-height: 0; }
+/* Light text on dark looks heavier than it is. */
+.dark .page-body .bn-editor { font-weight: 360; }
+.page-body .bn-block-outer { line-height: 1.7; }
+.page-body .bn-block-content { padding: 2px 0; }
+
+/* Headings */
+.page-body [data-content-type="heading"] { letter-spacing: -0.025em; line-height: 1.3; }
+.page-body [data-content-type="heading"] :is(h1, h2, h3, h4, h5, h6) { font-weight: 600; }
+.page-body [data-content-type="heading"] { --level: 1.625rem; margin-top: 1.5rem; }
+.page-body [data-content-type="heading"][data-level="2"] { --level: 1.3125rem; margin-top: 1.25rem; }
+.page-body [data-content-type="heading"][data-level="3"] { --level: 1.125rem; margin-top: 0.875rem; }
+.page-body [data-content-type="heading"]:is([data-level="4"], [data-level="5"], [data-level="6"]) { --level: 1rem; margin-top: 0.5rem; }
+.page-body .bn-block-group > .bn-block-outer:first-child > .bn-block > [data-content-type="heading"] { margin-top: 0; }
+
+/* Links, and links between pages */
+.page-body .bn-inline-content a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in oklab, var(--accent) 65%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.page-body .bn-inline-content a[href^="/notebooks/"] {
+  border-radius: 5px;
+  background: var(--glow);
+  color: var(--accent-ink);
+  padding: 1px 4px;
+  text-decoration: none;
+}
+.page-body .bn-inline-content a[href^="/notebooks/"]:hover {
+  background: color-mix(in oklab, var(--accent) 26%, transparent);
+}
+
+/* Checkboxes: the frame fills with light */
+.page-body [data-content-type="checkListItem"] input[type="checkbox"] {
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin: 0.3em 10px 0 0;
+  border: 1.5px solid var(--line-strong);
+  border-radius: 5px;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 150ms, border-color 150ms, box-shadow 150ms;
+}
+.page-body [data-content-type="checkListItem"] input[type="checkbox"]:hover { border-color: var(--ink-3); }
+.page-body [data-content-type="checkListItem"] input[type="checkbox"]:checked {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 3.5px var(--opening);
+  background: var(--accent);
+}
+.page-body [data-content-type="checkListItem"][data-checked="true"] .bn-inline-content {
+  color: var(--ink-3);
+  text-decoration: line-through;
+  text-decoration-color: var(--line-strong);
+}
+
+/* Quotes, code, tables, lines */
+.page-body [data-content-type="quote"] blockquote {
+  border-inline-start: 2px solid var(--accent);
+  color: var(--ink-2);
+  padding-inline-start: 1rem;
+}
+.page-body [data-content-type="codeBlock"] {
+  border-radius: 12px;
+  background: var(--well);
+  color: var(--ink);
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+.page-body :is(code, pre) { font-family: var(--font-mono); }
+.page-body .bn-inline-content code {
+  border-radius: 5px;
+  background: var(--well-strong);
+  padding: 2px 5px;
+  font-size: 0.875em;
+}
+.page-body [data-content-type="table"] :is(th, td) { border-color: var(--line-strong); }
+.page-body [data-content-type="table"] th { background: var(--well); font-weight: 600; }
+.page-body [data-content-type="divider"] hr { border: 0; border-top: 1px solid var(--line-strong); }
+.page-body :is(img, video).bn-visual-media { border-radius: 12px; }
+
+.page-body .bn-has-placeholder.bn-block-content::after,
+.page-body .bn-has-placeholder > .bn-block-content::after { font-style: normal; }
+
+/* Floating menus and toolbars */
+.bn-mantine .bn-suggestion-menu {
+  max-width: 320px;
+  max-height: min(380px, 60vh);
+  border: 0;
+  padding: 5px;
+}
+.bn-mantine .bn-suggestion-menu-label {
+  color: var(--ink-3);
+  font-size: 0.75rem;
+  font-weight: 400;
+  padding: 7px 9px 3px;
+}
+.bn-mantine .bn-suggestion-menu-item:not(.bn-suggestion-menu-item-small) {
+  min-height: 46px;
+  border-radius: 9px;
+  padding: 5px 8px;
+}
+.bn-mt-suggestion-menu-item-section[data-position="left"] {
+  border-radius: 8px;
+  background: var(--well);
+  color: var(--ink-2);
+}
+.bn-mt-suggestion-menu-item-subtitle {
+  color: var(--ink-3);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+/* Touch screens have no keys to press. */
+@media (pointer: coarse) {
+  .bn-mt-suggestion-menu-item-section[data-position="right"] {
+    display: none;
+  }
+}
+.bn-mantine .bn-suggestion-menu-item .mantine-Badge-root {
+  background: none;
+  color: var(--ink-3);
+  padding: 0;
+  font-size: 0.75rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.bn-mantine :is(.bn-toolbar, .bn-panel, .bn-form-popover, .mantine-Menu-dropdown) { border: 0; }
+.bn-mantine .bn-toolbar { padding: 4px; }
+.bn-mantine .bn-menu-item.mantine-Menu-item { height: 34px; font-size: 0.8125rem; }
+.bn-side-menu-button.mantine-UnstyledButton-root svg { width: 18px; height: 18px; color: var(--ink-3); }
+
+@media print {
+  .page-body .bn-editor { min-height: 0; }
+}

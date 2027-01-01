@@ -1,34 +1,9 @@
 import multer from "multer";
 
-const MAX_BYTES = 15 * 1024 * 1024;
-
-const ALLOWED = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/gif",
-  "image/webp",
-  "image/svg+xml",
-  "application/pdf",
-  "text/plain",
-  "text/markdown",
-  "audio/mpeg",
-  "audio/wav",
-  "audio/ogg",
-  "video/mp4",
-  "video/webm",
-  "application/zip",
-  "application/octet-stream",
-]);
-
+// Any type is accepted. What browsers may show in place is decided when the
+// file is served (routes/uploads.ts).
 export const pageUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_BYTES },
-  fileFilter(_req, file, cb) {
-    const mime = file.mimetype || "application/octet-stream";
-    if (ALLOWED.has(mime) || mime.startsWith("image/") || mime.startsWith("audio/") || mime.startsWith("video/")) {
-      cb(null, true);
-    } else {
-      cb(new Error("File type not allowed"));
-    }
-  },
-});
+  limits: { fileSize: 15 * 1024 * 1024, files: 1 },
+  defParamCharset: "utf8",
+} as multer.Options);

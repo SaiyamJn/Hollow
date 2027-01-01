@@ -3,7 +3,7 @@ export interface User {
   email: string;
   username: string;
   name: string;
-  preferences?: Record<string, any>;
+  preferences?: Record<string, unknown>;
 }
 
 export interface AuthSession {
@@ -19,17 +19,6 @@ export interface AuthSession {
 export interface PageMeta {
   id: string;
   title: string;
-  updatedAt: string;
-}
-
-export interface TrashedPage {
-  id: string;
-  title: string;
-  deletedAt?: string | null;
-  sectionId: string;
-  sectionTitle: string;
-  notebookId: string;
-  notebookTitle: string;
   updatedAt: string;
 }
 
@@ -53,26 +42,26 @@ export interface Tag {
   name: string;
 }
 
-export interface Page {
-  id: string;
-  title: string;
+export interface Page extends PageMeta {
   content: string;
   sectionId: string;
-  updatedAt: string;
   tags: Tag[];
+  section: { id: string; title: string; notebookId: string; isLocked: boolean; notebook: { id: string; title: string; isLocked: boolean } };
+}
+
+export interface LinkedPage extends PageMeta {
+  sectionId: string;
+  notebookId: string;
+}
+
+export interface RecentPage extends PageMeta {
   section: {
     id: string;
     title: string;
-    notebookId: string;
     isLocked: boolean;
+    notebookId: string;
+    notebook: { title: string; isLocked: boolean };
   };
-}
-
-export interface Backlink {
-  id: string;
-  title: string;
-  sectionId: string;
-  updatedAt: string;
 }
 
 export interface ChecklistItem {
@@ -83,99 +72,136 @@ export interface ChecklistItem {
 
 export interface QuickNote {
   id: string;
-  title?: string;
+  title: string;
   content: string;
-  kind?: "note" | "list";
-  items?: ChecklistItem[] | null;
+  kind: "note" | "list";
+  items: ChecklistItem[] | null;
   color: string;
   pinned: boolean;
   archived: boolean;
-  sortOrder?: number;
-  deletedAt?: string | null;
+  sortOrder: number;
+  deletedAt: string | null;
   createdAt: string;
+  /** When its text last changed. */
+  updatedAt: string;
 }
 
-export type TaskRepeatRule = "daily" | "weekly" | "monthly" | "yearly";
+export type RepeatRule = "daily" | "weekly" | "monthly" | "yearly";
+export type RepeatEnd = "never" | "on" | "after";
 export type TaskFocus = "none" | "critical" | "steady" | "swift" | "quiet";
 
 export interface Task {
   id: string;
   title: string;
   description: string;
-  group?: string;
+  /** Shown as "class" in the app. */
+  group: string;
   done: boolean;
-  completedAt?: string | null;
+  completedAt: string | null;
   starred: boolean;
-  /** Important × urgent focus class */
-  focus?: TaskFocus;
+  focus: TaskFocus;
   dueAt: string | null;
-  repeatRule?: "daily" | "weekly" | "monthly" | "yearly" | null;
+  repeatRule: RepeatRule | null;
   /** Weekdays 0=Sun…6=Sat when weekly */
-  repeatDays?: number[] | null;
-  repeatInterval?: number | null;
-  repeatEnd?: "never" | "on" | "after" | null;
-  repeatUntil?: string | null;
-  repeatCount?: number | null;
-  spawnedTaskId?: string | null;
+  repeatDays: number[] | null;
+  repeatInterval: number;
+  repeatEnd: RepeatEnd | null;
+  repeatUntil: string | null;
+  repeatCount: number | null;
+  spawnedTaskId: string | null;
   parentTaskId: string | null;
   subtasks?: Task[];
-  deletedAt?: string | null;
+  deletedAt: string | null;
   createdAt: string;
+}
+
+export type TaskPatch = Partial<
+  Pick<
+    Task,
+    | "title"
+    | "description"
+    | "group"
+    | "done"
+    | "starred"
+    | "focus"
+    | "dueAt"
+    | "repeatRule"
+    | "repeatDays"
+    | "repeatInterval"
+    | "repeatEnd"
+    | "repeatUntil"
+    | "repeatCount"
+  >
+>;
+
+export interface NewTask extends Omit<TaskPatch, "dueAt" | "done"> {
+  title: string;
+  dueAt?: string;
+  parentTaskId?: string;
+}
+
+export type TaskResult = Task & { spawnedTask?: Task; rolledBackTaskId?: string };
+
+export interface TaskClasses {
+  classes: string[];
+  defaultClass: string;
 }
 
 export interface GraphData {
-  nodes: { id: string; title: string }[];
+  nodes: { id: string; title: string; sectionId: string; updatedAt: string }[];
   edges: { source: string; target: string }[];
 }
 
-export interface RecentPage {
-  id: string;
-  title: string;
-  updatedAt: string;
-  createdAt: string;
-  section: {
+export interface TrashedPage extends PageMeta {
+  deletedAt: string;
+  sectionId: string;
+  sectionTitle: string;
+  notebookId: string;
+  notebookTitle: string;
+}
+
+export interface LibraryTrash {
+  notebooks: { id: string; title: string; deletedAt: string; sections: number; pages: number }[];
+  sections: { id: string; title: string; deletedAt: string; notebookId: string; notebookTitle: string; pages: number }[];
+}
+
+export interface SearchResults {
+  pages: {
     id: string;
     title: string;
-    isLocked: boolean;
+    sectionId: string;
+    sectionTitle: string;
     notebookId: string;
-    notebook: { title: string; isLocked: boolean };
-  };
-}
-
-export interface DailyNote {
-  id: string;
-  title: string;
-  sectionId: string;
-  notebookId: string;
-  created: boolean;
-}
-
-export interface AdminUserStats {
-  id: string;
-  name: string;
-  username: string;
-  email: string;
-  joinedAt: string;
-  notebooks: number;
-  sections: number;
-  lockedSections: number;
-  pages: number;
-  quickNotes: number;
-  tasks: number;
-  tasksDone: number;
-  lastActive: string | null;
-  contentBytes: number;
+    notebookTitle: string;
+    locked: boolean;
+    snippet: string | null;
+  }[];
+  notes: { id: string; title: string; kind: "note" | "list"; archived: boolean; snippet: string }[];
+  tasks: { id: string; title: string; done: boolean; dueAt: string | null; parentTaskId: string | null; snippet: string | null }[];
 }
 
 export interface AdminStats {
-  totals: {
-    users: number;
+  totals: Record<"users" | "notebooks" | "sections" | "pages" | "quickNotes" | "tasks" | "links", number>;
+  users: {
+    id: string;
+    name: string;
+    username: string;
+    email: string;
+    joinedAt: string;
     notebooks: number;
     sections: number;
+    lockedSections: number;
     pages: number;
     quickNotes: number;
     tasks: number;
-    links: number;
-  };
-  users: AdminUserStats[];
+    tasksDone: number;
+    contentBytes: number;
+    lastActive: string | null;
+  }[];
+}
+
+export interface Health {
+  ok: boolean;
+  version: string;
+  registration: boolean;
 }

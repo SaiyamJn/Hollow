@@ -1,46 +1,52 @@
 # Hollow
 
-Notes, notebooks, tasks, and quick capture — web + mobile, with a Node/Prisma backend.
+Notebooks, quick notes, tasks and a calendar in one quiet place, on a server you own.
+In the browser and as a phone app, always in step.
 
-## Stack
+- **Pages** with a block editor, drawings, files and links between each other, shown as a map
+- **Locked sections**, encrypted with a password of their own
+- **Tasks** with subtasks, repeats and reminders, also in a calendar
+- **Live** on all your devices, and it keeps working while the connection is gone
+- **Yours**: everything can be exported, and everything can be erased
 
-- **backend** — Express, Prisma, PostgreSQL, Redis, Socket.io
-- **frontend** — React, Vite, Tailwind, three.js
-- **mobile** — Expo (SDK 54)
+## What it is made of
 
-## Production deploy
+| | |
+|---|---|
+| `backend/` | Node, Express, Prisma, PostgreSQL, Socket.io, Yjs |
+| `frontend/` | Next.js, React, Tailwind, three.js, BlockNote |
+| `mobile/` | Expo (SDK 54). Shows the interface from `frontend/`, packed into the app, and adds what only a phone can do |
 
-Full Linux server + internet access guide: **[DEPLOYMENT.md](./DEPLOYMENT.md)**  
-(Docker Compose, Nginx, Cloudflare Tunnel, backups, mobile URL).
+## Run it on a server
 
 ```bash
-cp .env.example .env   # set POSTGRES_PASSWORD, JWT_SECRET
+cp .env.example .env   # fill in the three secrets
 docker compose up -d --build
-# app: http://localhost:8080
 ```
 
-## Local development
+Hollow is then at the `HOST_PORT` set in `.env`. [DEPLOYMENT.md](./DEPLOYMENT.md) is the full guide:
+an Ubuntu server from scratch, access from outside, backups, updates and the phone app.
 
-### 1. Infrastructure
+## Work on it
+
+You need Node 22 or newer, and Docker for the database.
 
 ```bash
 docker compose -f docker-compose.dev.yml up -d
 ```
 
-### 2. Backend
+**Backend**, at http://localhost:4000
 
 ```bash
 cd backend
-cp .env.example .env
-# For local dev, point at exposed ports:
-# DATABASE_URL=postgresql://hollow:changeme@localhost:5433/hollow
-# REDIS_URL=redis://localhost:6380
+cp .env.example .env   # DATABASE_URL=postgresql://hollow:changeme@localhost:5433/hollow
 npm install
 npx prisma migrate dev
 npm run dev
+npm test               # uses the same database, with throwaway accounts
 ```
 
-### 3. Web
+**Web**, at http://localhost:3000. It passes `/api` and `/socket.io` on to the backend.
 
 ```bash
 cd frontend
@@ -48,34 +54,23 @@ npm install
 npm run dev
 ```
 
-Vite proxies `/api` and `/socket.io` to `localhost:4000`.
-
-### 4. Mobile
-
-Same backend and user accounts as the web app. Point the phone at your API:
+**Phone app**, with Expo Go (SDK 54) on a phone in the same Wi-Fi
 
 ```bash
 cd mobile
-cp .env.example .env
-# Local backend:  EXPO_PUBLIC_API_URL=http://YOUR_LAN_IP:4000
-# Production:     EXPO_PUBLIC_API_URL=http://YOUR_PUBLIC_IP/api
+cp .env.example .env   # EXPO_PUBLIC_API_URL=http://YOUR_LAN_IP:4000
 npm install
-npx expo start
+npm start
 ```
 
-Use Expo Go (SDK 54) for day-to-day work.
+The app shows the web interface from `mobile/src/interface.json`. `npm run interface` packs it again after
+a change in `frontend/`, and the start and build scripts do so by themselves. That needs
+`npm install` in `frontend/` once. Files in `frontend/src/native/` are the parts that differ on a phone,
+and `protocol.ts` there is all that the app and the page say to each other.
 
-**Installable builds (Expo.dev / EAS):** see [DEPLOYMENT.md §11](./DEPLOYMENT.md#11-mobile-app-same-users-as-web--eas-build). Short version:
+## Good to know
 
-```bash
-cd mobile
-# edit eas.json → EXPO_PUBLIC_API_URL=http://YOUR_PUBLIC_IP/api
-npx eas-cli@latest login
-npx eas-cli@latest init
-npm run build:android   # APK on expo.dev
-```
-
-## Notes
-
-- Do not commit `.env` files — only `.env.example` templates are tracked.
-- Admin console: set `ADMIN_EMAIL` and `ADMIN_PASSWORD` (min 8 chars), then open `/admin/login`.
+- Only `.env.example` files belong in git, never `.env`.
+- The admin page is at `/admin/login`, once `ADMIN_EMAIL` and `ADMIN_PASSWORD` (8 characters or more) are set.
+  There you can also give somebody a new password.
+- A lost password of a locked section can't be recovered by anybody.

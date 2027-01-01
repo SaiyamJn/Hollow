@@ -4,18 +4,17 @@ import { persist } from "zustand/middleware";
 interface AdminState {
   token: string | null;
   email: string | null;
-  setAdmin: (token: string, email: string) => void;
-  logout: () => void;
+  signIn: (token: string, email: string) => void;
+  signOut: () => void;
 }
 
-/** Separate from the normal user session — admin JWT from ADMIN_EMAIL / ADMIN_PASSWORD. */
-export const useAdminStore = create<AdminState>()(
+export const useAdmin = create<AdminState>()(
   persist(
     (set) => ({
       token: null,
       email: null,
-      setAdmin: (token, email) => set({ token, email }),
-      logout: () => set({ token: null, email: null }),
+      signIn: (token, email) => set({ token, email }),
+      signOut: () => set({ token: null, email: null }),
     }),
     { name: "hollow-admin" }
   )

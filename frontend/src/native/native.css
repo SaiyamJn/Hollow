@@ -1,0 +1,25 @@
+/* What sets an app apart from a page in a browser. */
+html,
+body {
+  overscroll-behavior: none;
+}
+body {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+input,
+textarea,
+[contenteditable="true"],
+[contenteditable="true"] * {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* The keyboard takes its place. */
+html[data-keyboard] {
+  --tabbar: 0px;
+}
+html[data-keyboard] [data-tabbar] {
+  display: none;
+}

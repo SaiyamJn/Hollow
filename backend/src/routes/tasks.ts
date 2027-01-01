@@ -1,8 +1,9 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
-import { requireAuth, AuthedRequest } from "../middleware/auth";
 import { sealAtRest, unsealAtRest } from "../lib/encryption";
+import { HttpError, notFound } from "../lib/http";
+import { title as titleSchema } from "../lib/library";
 import {
   clampInterval,
   clampTzOffsetMinutes,
@@ -19,17 +20,6 @@ import { normalizeFocus, compareTaskPriority } from "../lib/taskFocus";
 import { emitToUser } from "../sockets/collab";
 
 const router = Router();
-router.use(requireAuth);
-
-const TRASH_MS = 7 * 24 * 60 * 60 * 1000;
-
-/** Hard-delete tasks that have sat in the recycle bin longer than 7 days. */
-export async function purgeExpiredTasks() {
-  const cutoff = new Date(Date.now() - TRASH_MS);
-  await prisma.task.deleteMany({
-    where: { deletedAt: { not: null, lt: cutoff } },
-  });
-}
 
 const isoDate = z.string().refine((s) => !Number.isNaN(Date.parse(s)), "Invalid date");
 const repeatRuleSchema = z.enum(["daily", "weekly", "monthly", "yearly"]);
@@ -43,7 +33,9 @@ const repeatEndSchema = z.enum(["never", "on", "after"]).nullable().optional();
 const focusSchema = z.enum(["none", "critical", "steady", "swift", "quiet"]);
 
 const createSchema = z.object({
-  title: z.string().min(1),
+  /** Chosen by the client, so a task added offline can be sent twice without appearing twice. */
+  id: z.string().uuid().optional(),
+  title: titleSchema,
   description: z.string().optional(),
   group: z.string().max(50).optional(),
   dueAt: isoDate.optional(),
@@ -59,7 +51,7 @@ const createSchema = z.object({
 });
 
 const patchSchema = z.object({
-  title: z.string().min(1).optional(),
+  title: titleSchema.optional(),
   description: z.string().optional(),
   group: z.string().max(50).nullable().optional(),
   done: z.boolean().optional(),
@@ -165,8 +157,7 @@ function normalizeEndFields(
   return { repeatEnd: "never" as const, repeatUntil: null as Date | null, repeatCount: null as number | null };
 }
 
-router.get("/", async (req: AuthedRequest, res) => {
-  await purgeExpiredTasks();
+router.get("/", async (req, res) => {
   const trashed = req.query.trashed === "true";
 
   const tasks = await prisma.task.findMany({
@@ -223,14 +214,14 @@ async function saveUserPreferences(userId: string, prefs: Record<string, any>) {
   });
 }
 
-router.get("/classes", async (req: AuthedRequest, res) => {
-  const prefs = await getUserPreferences(req.userId!);
+router.get("/classes", async (req, res) => {
+  const prefs = await getUserPreferences(req.userId);
   const taskGroups: string[] = Array.isArray(prefs.taskGroups) ? [...prefs.taskGroups] : [];
   const defaultClass: string = typeof prefs.defaultTaskGroup === "string" ? prefs.defaultTaskGroup : "";
 
   // Also discover distinct groups present in user's non-deleted tasks
   const tasks = await prisma.task.findMany({
-    where: { ownerId: req.userId!, deletedAt: null, group: { not: "" } },
+    where: { ownerId: req.userId, deletedAt: null, group: { not: "" } },
     select: { group: true },
     distinct: ["group"],
   });
@@ -247,94 +238,60 @@ router.get("/classes", async (req: AuthedRequest, res) => {
   res.json({ classes: taskGroups, defaultClass });
 });
 
-router.put("/classes/order", async (req: AuthedRequest, res) => {
-  const { classes, defaultClass } = req.body ?? {};
-  if (!Array.isArray(classes)) {
-    return res.status(400).json({ error: "classes must be an array of strings" });
-  }
-  const cleanClasses = classes.map((c: any) => String(c).trim()).filter(Boolean);
-  const prefs = await getUserPreferences(req.userId!);
-  prefs.taskGroups = cleanClasses;
-  if (defaultClass !== undefined) {
-    prefs.defaultTaskGroup = String(defaultClass).trim();
-  }
-  await saveUserPreferences(req.userId!, prefs);
-  emitToUser(req.userId!, "tasks:changed", {
-    action: "classes_reordered",
-    classes: cleanClasses,
-    defaultClass: prefs.defaultTaskGroup,
-  });
-  res.json({ ok: true, classes: cleanClasses, defaultClass: prefs.defaultTaskGroup || "" });
+const className = z.string().trim().min(1, "Give the class a name").max(50, "That name is too long");
+
+router.put("/classes/order", async (req, res) => {
+  const { classes, defaultClass } = z
+    .object({ classes: z.array(z.string().trim().max(50)).max(100), defaultClass: z.string().trim().max(50).optional() })
+    .parse(req.body);
+  const prefs = await getUserPreferences(req.userId);
+  prefs.taskGroups = [...new Set(classes.filter(Boolean))];
+  if (defaultClass !== undefined) prefs.defaultTaskGroup = defaultClass;
+  await saveUserPreferences(req.userId, prefs);
+  const result = { classes: prefs.taskGroups, defaultClass: prefs.defaultTaskGroup || "" };
+  emitToUser(req.userId, "tasks:changed", { action: "classes_reordered", ...result });
+  res.json({ ok: true, ...result });
 });
 
-router.post("/classes/rename", async (req: AuthedRequest, res) => {
-  const oldName = String(req.body?.oldName || "").trim();
-  const newName = String(req.body?.newName || "").trim();
-  if (!oldName || !newName) {
-    return res.status(400).json({ error: "oldName and newName are required" });
+router.post("/classes/rename", async (req, res) => {
+  const { oldName, newName } = z.object({ oldName: className, newName: className }).parse(req.body);
+  if (oldName !== newName) {
+    await prisma.task.updateMany({ where: { ownerId: req.userId, group: oldName }, data: { group: newName } });
+    const prefs = await getUserPreferences(req.userId);
+    if (Array.isArray(prefs.taskGroups)) {
+      prefs.taskGroups = [...new Set(prefs.taskGroups.map((g: string) => (g === oldName ? newName : g)))];
+    }
+    if (prefs.defaultTaskGroup === oldName) prefs.defaultTaskGroup = newName;
+    await saveUserPreferences(req.userId, prefs);
+    emitToUser(req.userId, "tasks:changed", { action: "class_renamed", oldName, newName });
   }
-  if (oldName === newName) {
-    return res.json({ ok: true, oldName, newName });
-  }
-
-  await prisma.task.updateMany({
-    where: { ownerId: req.userId!, group: oldName },
-    data: { group: newName },
-  });
-
-  const prefs = await getUserPreferences(req.userId!);
-  if (Array.isArray(prefs.taskGroups)) {
-    prefs.taskGroups = prefs.taskGroups.map((g: string) => (g === oldName ? newName : g));
-    prefs.taskGroups = Array.from(new Set(prefs.taskGroups));
-  }
-  if (prefs.defaultTaskGroup === oldName) {
-    prefs.defaultTaskGroup = newName;
-  }
-  await saveUserPreferences(req.userId!, prefs);
-
-  emitToUser(req.userId!, "tasks:changed", { action: "class_renamed", oldName, newName });
   res.json({ ok: true, oldName, newName });
 });
 
-router.post("/classes/delete", async (req: AuthedRequest, res) => {
-  const name = String(req.body?.name || "").trim();
-  if (!name) {
-    return res.status(400).json({ error: "name is required" });
-  }
-
-  await prisma.task.updateMany({
-    where: { ownerId: req.userId!, group: name },
-    data: { group: "" },
-  });
-
-  const prefs = await getUserPreferences(req.userId!);
-  if (Array.isArray(prefs.taskGroups)) {
-    prefs.taskGroups = prefs.taskGroups.filter((g: string) => g !== name);
-  }
-  if (prefs.defaultTaskGroup === name) {
-    prefs.defaultTaskGroup = "";
-  }
-  await saveUserPreferences(req.userId!, prefs);
-
-  emitToUser(req.userId!, "tasks:changed", { action: "class_deleted", name });
+/** Deletes the class, not its tasks. */
+router.post("/classes/delete", async (req, res) => {
+  const { name } = z.object({ name: className }).parse(req.body);
+  await prisma.task.updateMany({ where: { ownerId: req.userId, group: name }, data: { group: "" } });
+  const prefs = await getUserPreferences(req.userId);
+  if (Array.isArray(prefs.taskGroups)) prefs.taskGroups = prefs.taskGroups.filter((g: string) => g !== name);
+  if (prefs.defaultTaskGroup === name) prefs.defaultTaskGroup = "";
+  await saveUserPreferences(req.userId, prefs);
+  emitToUser(req.userId, "tasks:changed", { action: "class_deleted", name });
   res.json({ ok: true, name });
 });
 
-router.get("/:id", async (req: AuthedRequest, res) => {
-  const task = await prisma.task.findUnique({
-    where: { id: req.params.id },
+router.get("/:id", async (req, res) => {
+  const task = await prisma.task.findFirst({
+    where: { id: req.params.id, ownerId: req.userId, deletedAt: null },
     include: { subtasks: { where: { deletedAt: null }, orderBy: { createdAt: "asc" } } },
   });
-  if (!task || task.ownerId !== req.userId || task.deletedAt) {
-    return res.status(404).json({ error: "Not found" });
-  }
+  if (!task) throw notFound();
   res.json(publicTask(task));
 });
 
-router.post("/", async (req: AuthedRequest, res) => {
-  const parsed = createSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+router.post("/", async (req, res) => {
   const {
+    id,
     title,
     description,
     group,
@@ -348,18 +305,23 @@ router.post("/", async (req: AuthedRequest, res) => {
     repeatEnd,
     repeatUntil,
     repeatCount,
-  } = parsed.data;
+  } = createSchema.parse(req.body);
+
+  const sentBefore =
+    id && (await prisma.task.findUnique({ where: { id }, include: { subtasks: { where: { deletedAt: null } } } }));
+  if (sentBefore) {
+    if (sentBefore.ownerId !== req.userId) throw new HttpError(409, "This task already exists");
+    return void res.json(publicTask(sentBefore));
+  }
 
   if (parentTaskId) {
-    const parent = await prisma.task.findUnique({ where: { id: parentTaskId } });
-    if (!parent || parent.ownerId !== req.userId || parent.deletedAt) {
-      return res.status(404).json({ error: "Parent task not found" });
-    }
+    const parent = await prisma.task.findFirst({ where: { id: parentTaskId, ownerId: req.userId, deletedAt: null } });
+    if (!parent) throw notFound("Parent task not found");
   }
 
   let taskGroup = (group ?? "").trim();
   if (group === undefined && !parentTaskId) {
-    const prefs = await getUserPreferences(req.userId!);
+    const prefs = await getUserPreferences(req.userId);
     if (typeof prefs.defaultTaskGroup === "string" && prefs.defaultTaskGroup.trim()) {
       taskGroup = prefs.defaultTaskGroup.trim();
     }
@@ -378,10 +340,11 @@ router.post("/", async (req: AuthedRequest, res) => {
 
   const task = await prisma.task.create({
     data: {
+      id,
       title: sealAtRest(title),
       description: sealAtRest(description?.trim() ?? ""),
       group: taskGroup,
-      ownerId: req.userId!,
+      ownerId: req.userId,
       dueAt: due,
       repeatRule: rule,
       repeatDays: days,
@@ -397,11 +360,11 @@ router.post("/", async (req: AuthedRequest, res) => {
     include: { subtasks: true },
   });
   const pub = publicTask(task);
-  emitToUser(req.userId!, "tasks:changed", { action: "create", task: pub });
+  emitToUser(req.userId, "tasks:changed", { action: "create", task: pub });
   res.status(201).json(pub);
 });
 
-function readTzOffsetMinutes(req: AuthedRequest): number {
+function readTzOffsetMinutes(req: Request): number {
   const raw = req.headers["x-timezone-offset"];
   const val = Array.isArray(raw) ? raw[0] : raw;
   if (val == null) return 0;
@@ -409,9 +372,8 @@ function readTzOffsetMinutes(req: AuthedRequest): number {
   return Number.isFinite(parsed) ? clampTzOffsetMinutes(parsed) : 0;
 }
 
-router.patch("/:id", async (req: AuthedRequest, res) => {
-  const parsed = patchSchema.safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+router.patch("/:id", async (req, res) => {
+  const patch = patchSchema.parse(req.body);
   const tzOffsetMinutes = readTzOffsetMinutes(req);
 
   const {
@@ -428,7 +390,7 @@ router.patch("/:id", async (req: AuthedRequest, res) => {
     repeatEnd,
     repeatUntil,
     repeatCount,
-  } = parsed.data;
+  } = patch;
 
   const result = await prisma.$transaction(async (tx) => {
     const task = await tx.task.findUnique({ where: { id: req.params.id } });
@@ -488,13 +450,13 @@ router.patch("/:id", async (req: AuthedRequest, res) => {
     let transitionedToUndone = false;
     if (done === true) {
       const claimed = await tx.task.updateMany({
-        where: { id: task.id, ownerId: req.userId!, deletedAt: null, done: false },
+        where: { id: task.id, ownerId: req.userId, deletedAt: null, done: false },
         data: { done: true, completedAt: new Date() },
       });
       transitionedToDone = claimed.count === 1;
     } else if (done === false) {
       const released = await tx.task.updateMany({
-        where: { id: task.id, ownerId: req.userId!, deletedAt: null, done: true },
+        where: { id: task.id, ownerId: req.userId, deletedAt: null, done: true },
         data: { done: false, completedAt: null },
       });
       transitionedToUndone = released.count === 1;
@@ -541,7 +503,7 @@ router.patch("/:id", async (req: AuthedRequest, res) => {
       // Check existing linked occurrence first so we never replicate a second chain.
       const existingLinked = task.spawnedTaskId
         ? await tx.task.findFirst({
-            where: { id: task.spawnedTaskId, ownerId: req.userId!, deletedAt: null },
+            where: { id: task.spawnedTaskId, ownerId: req.userId, deletedAt: null },
           })
         : null;
 
@@ -571,7 +533,7 @@ router.patch("/:id", async (req: AuthedRequest, res) => {
           const rowPlainTitle = unsealAtRest(row.title);
           const candidates = await tx.task.findMany({
             where: {
-              ownerId: req.userId!,
+              ownerId: req.userId,
               parentTaskId: row.parentTaskId,
               deletedAt: null,
               done: false,
@@ -625,7 +587,7 @@ router.patch("/:id", async (req: AuthedRequest, res) => {
     } else if (transitionedToUndone) {
       let linked = task.spawnedTaskId
         ? await tx.task.findFirst({
-            where: { id: task.spawnedTaskId, ownerId: req.userId!, deletedAt: null },
+            where: { id: task.spawnedTaskId, ownerId: req.userId, deletedAt: null },
           })
         : null;
 
@@ -635,7 +597,7 @@ router.patch("/:id", async (req: AuthedRequest, res) => {
         const minCreated = new Date((task.completedAt ?? task.createdAt).getTime() - 10_000);
         const candidates = await tx.task.findMany({
           where: {
-            ownerId: req.userId!,
+            ownerId: req.userId,
             parentTaskId: task.parentTaskId,
             deletedAt: null,
             done: false,
@@ -687,21 +649,21 @@ router.patch("/:id", async (req: AuthedRequest, res) => {
     return { row, spawnedRow, rolledBackTaskId };
   });
 
-  if (!result) return res.status(404).json({ error: "Not found" });
+  if (!result) throw notFound();
 
   const pub = publicTask(result.row);
   const spawnedPub = result.spawnedRow ? publicTask(result.spawnedRow) : null;
 
-  emitToUser(req.userId!, "tasks:changed", { action: "update", task: pub, patch: parsed.data });
+  emitToUser(req.userId, "tasks:changed", { action: "update", task: pub, patch });
   if (spawnedPub) {
-    emitToUser(req.userId!, "tasks:changed", { action: "create", task: spawnedPub });
+    emitToUser(req.userId, "tasks:changed", { action: "create", task: spawnedPub });
   }
   if (result.rolledBackTaskId) {
-    emitToUser(req.userId!, "tasks:changed", { action: "delete", taskId: result.rolledBackTaskId });
-    emitToUser(req.userId!, "tasks:done", { taskId: result.rolledBackTaskId, done: true });
+    emitToUser(req.userId, "tasks:changed", { action: "delete", taskId: result.rolledBackTaskId });
+    emitToUser(req.userId, "tasks:done", { taskId: result.rolledBackTaskId, done: true });
   }
-  if (parsed.data.done !== undefined) {
-    emitToUser(req.userId!, "tasks:done", { taskId: req.params.id, done: pub.done });
+  if (patch.done !== undefined) {
+    emitToUser(req.userId, "tasks:done", { taskId: req.params.id, done: pub.done });
   }
 
   res.json({
@@ -711,66 +673,51 @@ router.patch("/:id", async (req: AuthedRequest, res) => {
   });
 });
 
-router.delete("/:id", async (req: AuthedRequest, res) => {
-  const task = await prisma.task.findUnique({ where: { id: req.params.id } });
-  if (!task || task.ownerId !== req.userId) return res.status(404).json({ error: "Not found" });
+/**
+ * Moves a task and its subtasks to the recycle bin. Deletes for good with
+ * ?permanent=true only, so a repeated request can't.
+ */
+router.delete("/:id", async (req, res) => {
+  const task = await prisma.task.findFirst({ where: { id: req.params.id, ownerId: req.userId } });
+  if (!task) throw notFound();
 
-  const permanent = req.query.permanent === "true";
-  // Subtasks are lightweight — remove them for good. Parent tasks go to the bin.
-  if (permanent || task.deletedAt || task.parentTaskId) {
+  const detach = prisma.task.updateMany({
+    where: { ownerId: req.userId, spawnedTaskId: task.id },
+    data: { spawnedTaskId: null },
+  });
+  if (req.query.permanent === "true") {
+    await prisma.$transaction([detach, prisma.task.delete({ where: { id: task.id } })]);
+  } else if (!task.deletedAt) {
     await prisma.$transaction([
+      detach,
       prisma.task.updateMany({
-        where: { ownerId: req.userId!, spawnedTaskId: task.id },
-        data: { spawnedTaskId: null },
-      }),
-      prisma.task.deleteMany({ where: { parentTaskId: task.id } }),
-      prisma.task.delete({ where: { id: task.id } }),
-    ]);
-  } else {
-    const now = new Date();
-    await prisma.$transaction([
-      prisma.task.updateMany({
-        where: { ownerId: req.userId!, spawnedTaskId: task.id },
-        data: { spawnedTaskId: null },
-      }),
-      prisma.task.updateMany({
-        where: { parentTaskId: task.id, ownerId: req.userId, deletedAt: null },
-        data: { deletedAt: now },
-      }),
-      prisma.task.update({
-        where: { id: task.id },
-        data: { deletedAt: now },
+        where: { OR: [{ id: task.id }, { parentTaskId: task.id }], deletedAt: null },
+        data: { deletedAt: new Date() },
       }),
     ]);
   }
-  emitToUser(req.userId!, "tasks:changed", { action: "delete", taskId: req.params.id });
-  emitToUser(req.userId!, "tasks:done", { taskId: req.params.id, done: true });
+  emitToUser(req.userId, "tasks:changed", { action: "delete", taskId: task.id });
+  emitToUser(req.userId, "tasks:done", { taskId: task.id, done: true });
   res.status(204).end();
 });
 
-router.post("/:id/restore", async (req: AuthedRequest, res) => {
-  const task = await prisma.task.findUnique({ where: { id: req.params.id } });
-  if (!task || task.ownerId !== req.userId || !task.deletedAt) {
-    return res.status(404).json({ error: "Not found" });
-  }
-  // Restoring a subtask alone is fine; restoring a parent also restores its children.
-  await prisma.$transaction([
-    prisma.task.update({
-      where: { id: task.id },
-      data: { deletedAt: null },
-    }),
-    prisma.task.updateMany({
-      where: { parentTaskId: task.id, ownerId: req.userId },
-      data: { deletedAt: null },
-    }),
-  ]);
-  const restored = await prisma.task.findUnique({
+router.post("/:id/restore", async (req, res) => {
+  const task = await prisma.task.findFirst({
+    where: { id: req.params.id, ownerId: req.userId, deletedAt: { not: null } },
+  });
+  if (!task) throw notFound();
+  // Bring back what went into the bin together, not subtasks deleted earlier.
+  await prisma.task.updateMany({
+    where: { OR: [{ id: task.id }, { parentTaskId: task.id, deletedAt: task.deletedAt }] },
+    data: { deletedAt: null },
+  });
+  const restored = await prisma.task.findUniqueOrThrow({
     where: { id: task.id },
     include: { subtasks: { where: { deletedAt: null }, orderBy: { createdAt: "asc" } } },
   });
-  const pub = publicTask(restored!);
-  emitToUser(req.userId!, "tasks:changed", { action: "restore", task: pub });
-  emitToUser(req.userId!, "tasks:done", { taskId: req.params.id, done: false });
+  const pub = publicTask(restored);
+  emitToUser(req.userId, "tasks:changed", { action: "restore", task: pub });
+  emitToUser(req.userId, "tasks:done", { taskId: task.id, done: false });
   res.json(pub);
 });
 

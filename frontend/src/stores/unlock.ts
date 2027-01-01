@@ -1,49 +1,28 @@
 import { create } from "zustand";
 
-// Section / notebook passwords live in memory ONLY (never persisted): they are
-// needed to derive the decryption key server-side on each request, and writing
-// them to localStorage would defeat encryption at rest.
+/**
+ * Passwords of opened sections and notebooks, in memory only. The server needs
+ * them on every request to derive the key; storing them would defeat the lock.
+ */
 interface UnlockState {
-  sectionPasswords: Record<string, string>;
-  notebookPasswords: Record<string, string>;
-  unlockedNotebooks: Record<string, boolean>;
-  setSectionPassword: (sectionId: string, password: string) => void;
-  unlockNotebook: (notebookId: string, sectionIds: string[], password: string) => void;
-  relockSection: (sectionId: string) => void;
-  relockNotebook: (notebookId: string, sectionIds: string[]) => void;
-  clearAll: () => void;
+  passwords: Record<string, string>;
+  remember: (id: string, password: string) => void;
+  forget: (...ids: string[]) => void;
 }
 
-export const useUnlockStore = create<UnlockState>()((set) => ({
-  sectionPasswords: {},
-  notebookPasswords: {},
-  unlockedNotebooks: {},
-  setSectionPassword: (sectionId, password) =>
-    set((s) => ({ sectionPasswords: { ...s.sectionPasswords, [sectionId]: password } })),
-  unlockNotebook: (notebookId, sectionIds, password) =>
-    set((s) => ({
-      unlockedNotebooks: { ...s.unlockedNotebooks, [notebookId]: true },
-      notebookPasswords: { ...s.notebookPasswords, [notebookId]: password },
-      sectionPasswords: {
-        ...s.sectionPasswords,
-        ...Object.fromEntries(sectionIds.map((id) => [id, password])),
-      },
-    })),
-  relockSection: (sectionId) =>
-    set((s) => {
-      const next = { ...s.sectionPasswords };
-      delete next[sectionId];
-      return { sectionPasswords: next };
-    }),
-  relockNotebook: (notebookId, sectionIds) =>
-    set((s) => {
-      const passwords = { ...s.sectionPasswords };
-      for (const id of sectionIds) delete passwords[id];
-      const notebooks = { ...s.unlockedNotebooks };
-      delete notebooks[notebookId];
-      const nbPasswords = { ...s.notebookPasswords };
-      delete nbPasswords[notebookId];
-      return { sectionPasswords: passwords, unlockedNotebooks: notebooks, notebookPasswords: nbPasswords };
-    }),
-  clearAll: () => set({ sectionPasswords: {}, notebookPasswords: {}, unlockedNotebooks: {} }),
+export const useUnlock = create<UnlockState>()((set) => ({
+  passwords: {},
+  remember: (id, password) => set((s) => ({ passwords: { ...s.passwords, [id]: password } })),
+  forget: (...ids) =>
+    set((s) => ({ passwords: Object.fromEntries(Object.entries(s.passwords).filter(([id]) => !ids.includes(id))) })),
 }));
+
+/** A section opens with its own password, or with the one that opened its notebook. */
+export const passwordFor = (section: { id: string; notebookId: string; isLocked: boolean }) => {
+  if (!section.isLocked) return undefined;
+  const { passwords } = useUnlock.getState();
+  return passwords[section.id] ?? passwords[section.notebookId];
+};
+
+export const useSectionPassword = (section?: { id: string; notebookId: string; isLocked: boolean } | null) =>
+  useUnlock((s) => (section?.isLocked ? (s.passwords[section.id] ?? s.passwords[section.notebookId]) : undefined));

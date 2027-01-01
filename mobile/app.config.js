@@ -1,12 +1,10 @@
-// Expo app config. EXPO_PUBLIC_API_URL is inlined at build time (Metro / EAS).
-// For production builds set it in eas.json → build.<profile>.env (must end with /api).
-
 const { version, versionCode } = require("./appVersion");
 
-/** Production Hollow API — used when env is unset so release builds never ship empty. */
-const DEFAULT_API_URL = "http://203.192.206.63/api";
-
-const apiUrl = (process.env.EXPO_PUBLIC_API_URL || DEFAULT_API_URL).trim().replace(/\/$/, "");
+// The server the app starts with. It can be changed on the sign-in screen. Set
+// EXPO_PUBLIC_API_URL in .env, or in eas.json for builds made by EAS.
+const apiUrl = (process.env.EXPO_PUBLIC_API_URL || "http://203.192.206.63/api").trim().replace(/\/+$/, "");
+if (!/^https?:\/\/[^/]+/.test(apiUrl))
+  throw new Error(`EXPO_PUBLIC_API_URL has to start with http:// or https://, not "${apiUrl}"`);
 
 /** @type {import('expo/config').ExpoConfig} */
 const config = {
@@ -15,43 +13,32 @@ const config = {
   owner: "saiyamjn",
   version,
   orientation: "portrait",
-  // Launcher icons use Wally-sized safe-zone padding (~43% mark).
-  // In-app BrandMark still uses hollow-logo.png (full rounded mark).
   icon: "./assets/icon.png",
   scheme: "hollow",
   userInterfaceStyle: "automatic",
   newArchEnabled: true,
-  splash: {
-    image: "./assets/splash-icon.png",
-    resizeMode: "contain",
-    backgroundColor: "#ffffff",
-  },
   ios: {
     supportsTablet: true,
     bundleIdentifier: "com.hollow.notes",
     buildNumber: String(versionCode),
+    config: { usesNonExemptEncryption: false },
     infoPlist: {
-      // Required while the API is served over plain HTTP (public IP / LAN).
-      // Remove when you switch to HTTPS (Cloudflare Tunnel, reverse proxy TLS, etc.).
-      NSAppTransportSecurity: {
-        NSAllowsArbitraryLoads: true,
-      },
+      // A Hollow at home is often reached over plain http://.
+      NSAppTransportSecurity: { NSAllowsArbitraryLoads: true },
     },
   },
   android: {
     package: "com.hollow.notes",
     versionCode,
-    // Avoid edge-to-edge drawing under the status bar on modern Android.
-    edgeToEdgeEnabled: false,
     adaptiveIcon: {
-      backgroundColor: "#ffffff",
+      backgroundColor: "#0b0e11",
       foregroundImage: "./assets/adaptive-icon.png",
+      monochromeImage: "./assets/adaptive-icon-mono.png",
     },
+    edgeToEdgeEnabled: true,
     predictiveBackGestureEnabled: false,
-    // Required for http:// API hosts on release builds.
-    usesCleartextTraffic: true,
-    // Shrink the window when the keyboard opens so inputs aren't covered.
-    softwareKeyboardLayoutMode: "resize",
+    // Notes don't belong in Google's backup, and the sign-in can't be restored from it.
+    allowBackup: false,
     permissions: [
       "android.permission.POST_NOTIFICATIONS",
       "android.permission.SCHEDULE_EXACT_ALARM",
@@ -59,37 +46,33 @@ const config = {
       "android.permission.VIBRATE",
       "android.permission.RECEIVE_BOOT_COMPLETED",
     ],
+    // In every Expo app unless left out. Hollow has no use for them.
+    blockedPermissions: [
+      "android.permission.SYSTEM_ALERT_WINDOW",
+      "android.permission.READ_EXTERNAL_STORAGE",
+      "android.permission.WRITE_EXTERNAL_STORAGE",
+    ],
   },
-  androidStatusBar: {
-    // Solid status bar so stack/tab headers never draw underneath on phones.
-    translucent: false,
-    backgroundColor: "#0f1012",
-    barStyle: "light-content",
-  },
-  androidNavigationBar: {
-    backgroundColor: "#0f1012",
-  },
-  web: {
-    favicon: "./assets/hollow-logo.png",
-  },
+  // The page colours the navigation bar.
+  androidNavigationBar: { enforceContrast: false },
   plugins: [
     "expo-secure-store",
-    "expo-font",
-    "@react-native-community/datetimepicker",
+    "expo-background-task",
     [
-      "expo-notifications",
+      "expo-splash-screen",
       {
-        color: "#0cb879",
-        defaultChannel: "reminders",
+        image: "./assets/splash-icon.png",
+        imageWidth: 180,
+        backgroundColor: "#e3e5e6",
+        dark: { image: "./assets/splash-icon.png", backgroundColor: "#17181a" },
       },
     ],
+    ["expo-notifications", { icon: "./assets/notification-icon.png", color: "#0cb879", defaultChannel: "reminders" }],
     "./plugins/withHollowAndroid",
   ],
   extra: {
     apiUrl,
-    eas: {
-      projectId: "6e1ac3c1-8713-453d-8d2a-888553fa49f4",
-    },
+    eas: { projectId: "6e1ac3c1-8713-453d-8d2a-888553fa49f4" },
   },
 };
 

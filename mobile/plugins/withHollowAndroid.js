@@ -2,6 +2,7 @@ const {
   withAndroidManifest,
   withAppBuildGradle,
   withDangerousMod,
+  withGradleProperties,
   AndroidConfig,
 } = require("@expo/config-plugins");
 const fs = require("fs");
@@ -21,6 +22,7 @@ const NETWORK_SECURITY_CONFIG = `<?xml version="1.0" encoding="utf-8"?>
 /**
  * - Force cleartext HTTP (release APKs otherwise block http://server/api)
  * - Name release APK: Hollow Ver-{versionName}.apk
+ * - Give unsent edits more room than the 6 MB that AsyncStorage has by default
  */
 function withHollowAndroid(config) {
   const versionName = config.version || "1.0.0";
@@ -42,6 +44,15 @@ function withHollowAndroid(config) {
     const app = AndroidConfig.Manifest.getMainApplicationOrThrow(cfg.modResults);
     app.$["android:usesCleartextTraffic"] = "true";
     app.$["android:networkSecurityConfig"] = "@xml/network_security_config";
+    return cfg;
+  });
+
+  config = withGradleProperties(config, (cfg) => {
+    const key = "AsyncStorage_db_size_in_MB";
+    cfg.modResults = [
+      ...cfg.modResults.filter((property) => property.key !== key),
+      { type: "property", key, value: "50" },
+    ];
     return cfg;
   });
 

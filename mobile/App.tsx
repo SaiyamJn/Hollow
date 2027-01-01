@@ -1,297 +1,246 @@
-import { useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  InteractionManager,
-  Platform,
-  Pressable,
-  StatusBar as RNStatusBar,
-  StyleSheet,
-  View,
-} from "react-native";
+import Constants from "expo-constants";
+import { File, Paths } from "expo-file-system";
+import * as Haptics from "expo-haptics";
+import * as NavigationBar from "expo-navigation-bar";
+import * as Print from "expo-print";
+import * as Sharing from "expo-sharing";
+import * as SplashScreen from "expo-splash-screen";
 import { StatusBar } from "expo-status-bar";
-import { BlurView } from "expo-blur";
-import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
-import { DarkTheme, DefaultTheme, NavigationContainer } from "@react-navigation/native";
-import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
-import { createNativeStackNavigator } from "@react-navigation/native-stack";
-import { QueryClientProvider } from "@tanstack/react-query";
-import { Feather } from "@expo/vector-icons";
-import { ThemeProvider, useTheme } from "./src/contexts/theme";
-import { FontProvider, useFont } from "./src/contexts/font";
-import { FocusColorsProvider } from "./src/contexts/focusColors";
-import { AuthProvider, useAuth } from "./src/contexts/auth";
-import { UnlockProvider } from "./src/contexts/unlock";
-import { initOfflineSync } from "./src/lib/api";
-import { initNotifications } from "./src/lib/notifications";
-import { ReminderHost } from "./src/components/ReminderHost";
-import { configureMotion } from "./src/lib/motion";
-import { useLayout } from "./src/lib/layout";
-import { SearchModal } from "./src/components/SearchModal";
-import { HollowTabBar } from "./src/components/HollowTabBar";
-import { HollowStackHeader } from "./src/components/HollowStackHeader";
-import HomeScreen from "./src/screens/HomeScreen";
-import LoginScreen from "./src/screens/LoginScreen";
-import RegisterScreen from "./src/screens/RegisterScreen";
-import NotebooksScreen from "./src/screens/NotebooksScreen";
-import NotebookScreen from "./src/screens/NotebookScreen";
-import PageEditorScreen from "./src/screens/PageEditorScreen";
-import QuickNotesScreen from "./src/screens/QuickNotesScreen";
-import QuickNoteDetailScreen from "./src/screens/QuickNoteDetailScreen";
-import RecycleBinScreen from "./src/screens/RecycleBinScreen";
-import TasksScreen from "./src/screens/TasksScreen";
-import LinksScreen from "./src/screens/LinksScreen";
-import SettingsScreen from "./src/screens/SettingsScreen";
-import AccountScreen from "./src/screens/AccountScreen";
-import DevicesScreen from "./src/screens/DevicesScreen";
-import { CalendarScreen } from "./src/calendar";
+import * as SystemUI from "expo-system-ui";
+import { useEffect, useRef, useState } from "react";
+import {
+  AppState,
+  BackHandler,
+  Keyboard,
+  KeyboardAvoidingView,
+  Linking,
+  PixelRatio,
+  Platform,
+  useColorScheme,
+} from "react-native";
+import { initialWindowMetrics, SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
+import { WebView } from "react-native-webview";
+import type { Boot, Insets, ToApp, ToPage } from "../frontend/src/native/protocol";
+import { html } from "./src/interface.json";
+import { remind, setDue, settings, snoozeTask, takeTapped, whenTapped } from "./src/reminders";
+import { api, device, findServer, origin } from "./src/server";
+import { dropUnsent, load, pageEntries, PLACE, read, SERVER, session, set, setSession, setUnsent, unsent } from "./src/storage";
 
-export type RootStackParamList = {
-  Tabs: undefined;
-  Notebook: { notebookId: string; title: string };
-  Page: { pageId: string; sectionId: string; notebookId: string; title: string };
-  QuickNote: { noteId: string; title?: string; content?: string; color?: string; kind?: "note" | "list" };
-  RecycleBin: { tab?: "notes" | "pages" | "tasks" } | undefined;
-  Settings: undefined;
-  Account: undefined;
-  Devices: undefined;
-  Login: undefined;
-  Register: undefined;
-};
+// Hollow on a phone is the same interface as on the web, packed into the app so
+// that it also opens without a connection (frontend/src/native). This is the
+// shell around it: what only the phone can do.
 
-import { queryClient } from "./src/lib/queryClient";
+void SplashScreen.preventAutoHideAsync();
+SplashScreen.setOptions({ fade: true, duration: 200 });
 
-const Stack = createNativeStackNavigator<RootStackParamList>();
-const Tabs = createBottomTabNavigator();
-
-/** Top inset that clears the system status bar on all Android variants. */
-function useStatusBarInset() {
-  const insets = useSafeAreaInsets();
-  if (Platform.OS !== "android") return insets.top;
-  return Math.max(insets.top, RNStatusBar.currentHeight ?? 0, 24);
-}
-
-/**
- * Header chrome. Android BlurView (dimezis) can ghost previous frames into the
- * header (e.g. calendar "August 2026") — use a solid bar there instead.
- */
-function GlassChrome() {
-  const { theme, colors } = useTheme();
-  if (Platform.OS === "android") {
-    return (
-      <View
-        style={[
-          StyleSheet.absoluteFill,
-          {
-            backgroundColor: colors.surface0,
-            borderBottomWidth: StyleSheet.hairlineWidth,
-            borderBottomColor: colors.glassBorder,
-          },
-        ]}
-      />
-    );
-  }
-  return (
-    <BlurView
-      intensity={50}
-      tint={theme === "dark" ? "dark" : "light"}
-      style={[
-        StyleSheet.absoluteFill,
-        {
-          backgroundColor: colors.glass,
-          borderBottomWidth: StyleSheet.hairlineWidth,
-          borderBottomColor: colors.glassBorder,
-        },
-      ]}
-    />
-  );
-}
-
-function MainTabs({ navigation }: any) {
-  const { colors } = useTheme();
-  const { isNarrow } = useLayout();
-  const statusBarInset = useStatusBarInset();
-  const [searchOpen, setSearchOpen] = useState(false);
-  const headerPad = isNarrow ? 8 : 16;
-  // Content height below the status bar — keep titles/actions fully visible.
-  const headerContentH = 48;
-
-  return (
-    <>
-      <Tabs.Navigator
-        tabBar={(props) => <HollowTabBar {...props} />}
-        screenOptions={({ route, navigation: tabNav }) => ({
-          headerStyle: {
-            backgroundColor: Platform.OS === "android" ? (colors.surface0 as string) : "transparent",
-            height: statusBarInset + headerContentH,
-            elevation: 0,
-            shadowOpacity: 0,
-          },
-          headerBackground: () => <GlassChrome />,
-          headerStatusBarHeight: statusBarInset,
-          headerTitleContainerStyle: {
-            paddingVertical: 0,
-          },
-          headerTitleStyle: {
-            color: colors.textPrimary,
-            fontWeight: "500",
-            fontSize: isNarrow ? 15 : 16,
-          },
-          headerTitleAlign: "center",
-          headerShadowVisible: false,
-          headerLeft:
-            route.name === "Home"
-              ? undefined
-              : () => (
-                  <Pressable
-                    onPress={() => tabNav.navigate("Home")}
-                    style={{ paddingLeft: headerPad, paddingRight: 6, height: 44, justifyContent: "center" }}
-                    hitSlop={8}
-                  >
-                    <Feather name="arrow-left" size={20} color={colors.textPrimary} />
-                  </Pressable>
-                ),
-          headerRight: () => (
-            <View style={{ flexDirection: "row", alignItems: "center", height: 44 }}>
-              <Pressable
-                onPress={() => setSearchOpen(true)}
-                style={{ paddingHorizontal: isNarrow ? 8 : 10, height: 44, justifyContent: "center" }}
-                hitSlop={8}
-              >
-                <Feather name="search" size={18} color={colors.textSecondary} />
-              </Pressable>
-              <Pressable
-                onPress={() => navigation.navigate("Settings")}
-                style={{
-                  paddingLeft: isNarrow ? 6 : 10,
-                  paddingRight: headerPad,
-                  height: 44,
-                  justifyContent: "center",
-                }}
-                hitSlop={8}
-              >
-                <Feather name="settings" size={18} color={colors.textSecondary} />
-              </Pressable>
-            </View>
-          ),
-          lazy: true,
-        })}
-      >
-        <Tabs.Screen name="Home" component={HomeScreen} options={{ title: "Hollow" }} />
-        <Tabs.Screen name="Notebooks" component={NotebooksScreen} />
-        <Tabs.Screen name="Quick notes" component={QuickNotesScreen} options={{ title: "Notes" }} />
-        <Tabs.Screen name="Calendar" component={CalendarScreen} />
-        <Tabs.Screen name="Tasks" component={TasksScreen} />
-        <Tabs.Screen name="Links" component={LinksScreen} />
-      </Tabs.Navigator>
-      <SearchModal visible={searchOpen} onClose={() => setSearchOpen(false)} navigation={navigation} />
-    </>
-  );
-}
-
-function Root() {
-  const { status } = useAuth();
-  const { theme, colors } = useTheme();
-  const { fontsReady, fontFamily } = useFont();
-
-  const navTheme = {
-    ...(theme === "dark" ? DarkTheme : DefaultTheme),
-    colors: {
-      ...(theme === "dark" ? DarkTheme : DefaultTheme).colors,
-      background: colors.surface0,
-      card: colors.surface1,
-      text: colors.textPrimary,
-      border: colors.border,
-      primary: colors.accent,
-    },
-  };
-
-  if (status === "loading" || !fontsReady) {
-    return (
-      <View style={{ flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.surface0 }}>
-        <ActivityIndicator color={colors.accent} />
-      </View>
-    );
-  }
-
-  return (
-    <NavigationContainer theme={navTheme}>
-      <StatusBar style={theme === "dark" ? "light" : "dark"} translucent backgroundColor="transparent" />
-      {Platform.OS === "android" && (
-        <RNStatusBar
-          translucent
-          backgroundColor="transparent"
-          barStyle={theme === "dark" ? "light-content" : "dark-content"}
-        />
-      )}
-      <Stack.Navigator
-        screenOptions={{
-          contentStyle: { backgroundColor: colors.surface0 },
-          // Custom header pads below the status bar on device (Expo web is fine either way).
-          header: (props) => <HollowStackHeader {...props} />,
-          headerTintColor: colors.accent,
-          headerShadowVisible: false,
-          headerTitleAlign: "center",
-          headerTitleStyle: fontFamily ? { fontFamily } : undefined,
-          animation: "slide_from_right",
-          animationDuration: 320,
-        }}
-      >
-        {status === "signedIn" ? (
-          <>
-            <Stack.Screen name="Tabs" component={MainTabs} options={{ headerShown: false }} />
-            <Stack.Screen
-              name="Notebook"
-              component={NotebookScreen}
-              options={({ route }: any) => ({ title: route?.params?.title ?? "Notebook" })}
-            />
-            <Stack.Screen
-              name="Page"
-              component={PageEditorScreen}
-              options={({ route }: any) => ({ title: route?.params?.title ?? "Page" })}
-            />
-            <Stack.Screen name="QuickNote" component={QuickNoteDetailScreen} options={{ title: "Note" }} />
-            <Stack.Screen name="RecycleBin" component={RecycleBinScreen} options={{ title: "Recycle bin" }} />
-            <Stack.Screen name="Settings" component={SettingsScreen} />
-            <Stack.Screen name="Account" component={AccountScreen} options={{ title: "Account" }} />
-            <Stack.Screen name="Devices" component={DevicesScreen} options={{ title: "Devices" }} />
-          </>
-        ) : (
-          <>
-            <Stack.Screen name="Login" component={LoginScreen} options={{ headerShown: false }} />
-            <Stack.Screen name="Register" component={RegisterScreen} options={{ headerShown: false }} />
-          </>
-        )}
-      </Stack.Navigator>
-    </NavigationContainer>
-  );
-}
+const FRAME = { light: "#e3e5e6", dark: "#17181a" };
+/** Coming back sooner than this continues on the screen that was open. */
+const A_WHILE = 60 * 60_000;
 
 export default function App() {
-  useEffect(() => {
-    const handle = InteractionManager.runAfterInteractions(() => {
-      configureMotion();
-      initOfflineSync();
-      void initNotifications();
-    });
-    return () => handle.cancel();
-  }, []);
-
   return (
-    <SafeAreaProvider>
-      <QueryClientProvider client={queryClient}>
-        <ThemeProvider>
-          <FontProvider>
-            <FocusColorsProvider>
-              <AuthProvider>
-                <UnlockProvider>
-                  <ReminderHost />
-                  <Root />
-                </UnlockProvider>
-              </AuthProvider>
-            </FocusColorsProvider>
-          </FontProvider>
-        </ThemeProvider>
-      </QueryClientProvider>
+    <SafeAreaProvider initialMetrics={initialWindowMetrics}>
+      <Hollow />
     </SafeAreaProvider>
   );
+}
+
+function useKeyboard() {
+  const [up, setUp] = useState(false);
+  useEffect(() => {
+    const when = Platform.OS === "ios" ? "Will" : "Did";
+    const listeners = [
+      Keyboard.addListener(`keyboard${when}Show`, () => setUp(true)),
+      Keyboard.addListener(`keyboard${when}Hide`, () => setUp(false)),
+    ];
+    return () => listeners.forEach((listener) => listener.remove());
+  }, []);
+  return up;
+}
+
+function Hollow() {
+  const { top, bottom } = useSafeAreaInsets();
+  const keyboard = useKeyboard();
+  const insets: Insets = { top, bottom: keyboard ? 0 : bottom, keyboard };
+  const latest = useRef(insets);
+  latest.current = insets;
+
+  const scheme = useColorScheme() === "dark" ? "dark" : "light";
+  const [look, setLook] = useState<{ dark: boolean; color: string }>();
+  const { dark, color } = look ?? { dark: scheme === "dark", color: FRAME[scheme] };
+
+  const web = useRef<WebView>(null);
+  const ready = useRef(false);
+  const place = useRef("/");
+  const [page, setPage] = useState<{ id: number; source: { html: string; baseUrl: string } }>();
+
+  const tell = (message: ToPage) => {
+    if (ready.current) web.current?.injectJavaScript(`window.hollowReceive(${JSON.stringify(message)});true`);
+  };
+
+  /** Show the page from its very beginning. */
+  async function open(path: string) {
+    place.current = path;
+    const boot: Boot = {
+      api: api(),
+      session: session(),
+      stored: pageEntries(),
+      device: device(),
+      version: Constants.expoConfig?.version ?? "",
+      path,
+      insets: latest.current,
+      fontScale: PixelRatio.getFontScale(),
+      reminders: await settings(),
+      unsent: unsent(),
+    };
+    // A "<" could end the script this is written into, and the page has to stay plain ASCII (scripts/build-app.mjs).
+    const text = JSON.stringify(boot).replace(/[<\x7f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+    const script = `window.hollowBoot=${text}`;
+    ready.current = false;
+    setPage((before) => ({
+      id: (before?.id ?? 0) + 1,
+      source: { html: html.replace("/*boot*/", () => script), baseUrl: `${origin()}/` },
+    }));
+  }
+
+  useEffect(() => {
+    void load().then(() => {
+      const last = read(PLACE, { path: "/", left: 0 });
+      return open(Date.now() - last.left < A_WHILE ? last.path : "/");
+    });
+    const late = setTimeout(() => SplashScreen.hide(), 8000);
+    return () => clearTimeout(late);
+  }, []);
+
+  useEffect(() => tell({ type: "insets", insets }), [top, bottom, keyboard]);
+
+  useEffect(() => {
+    void SystemUI.setBackgroundColorAsync(color);
+    if (Platform.OS === "android") NavigationBar.setStyle(dark ? "dark" : "light");
+  }, [dark, color]);
+
+  const showTapped = () => {
+    const taskId = ready.current && takeTapped();
+    if (taskId) tell({ type: "reminder", taskId });
+  };
+
+  useEffect(() => {
+    whenTapped(showTapped);
+    const back = BackHandler.addEventListener("hardwareBackPress", () => {
+      tell({ type: "back" });
+      return ready.current;
+    });
+    const state = AppState.addEventListener("change", async (now) => {
+      if (now === "background") void set(PLACE, JSON.stringify({ path: place.current, left: Date.now() }));
+      if (now !== "active") return;
+      // Meanwhile a task may have been completed from its notification, or the phone's settings changed.
+      tell({ type: "reminders", reminders: await settings() });
+      if (unsent().length) tell({ type: "unsent", requests: unsent() });
+    });
+    return () => {
+      back.remove();
+      state.remove();
+    };
+  }, []);
+
+  /** What changes here changes at once, so that messages count in the order they come. */
+  async function hear(message: ToApp) {
+    switch (message.type) {
+      case "ready":
+        ready.current = true;
+        SplashScreen.hide();
+        tell({ type: "insets", insets: latest.current });
+        return showTapped();
+      case "at":
+        place.current = message.path;
+        return;
+      case "session":
+        void setSession(message.session);
+        // What still waits to be sent belongs to the account.
+        if (!message.session.user) void setUnsent([]);
+        if (!message.session.token) await setDue([]);
+        return;
+      case "store":
+        return set(message.key, message.value);
+      case "restart":
+        return open(message.path);
+      case "exit":
+        return BackHandler.exitApp();
+      case "paint":
+        return setLook({ dark: message.dark, color: message.color });
+      case "open":
+        return follow(message.url);
+      case "share": {
+        const file = new File(Paths.cache, message.name);
+        file.create({ overwrite: true });
+        file.write(message.text);
+        return Sharing.shareAsync(file.uri, { mimeType: message.mime, dialogTitle: message.name });
+      }
+      case "print":
+        return Print.printAsync({ html: message.html });
+      case "tick":
+        return Haptics.selectionAsync();
+      case "due":
+        return setDue(message.tasks);
+      case "snooze":
+        return snoozeTask(message.task);
+      case "remind":
+        await remind(message.on);
+        return tell({ type: "reminders", reminders: await settings() });
+      case "server":
+        try {
+          void set(SERVER, await findServer(message.address));
+          return await open("/login");
+        } catch (err) {
+          return tell({ type: "server", error: (err as Error).message });
+        }
+      case "sent":
+        return dropUnsent(message.request);
+    }
+  }
+
+  return (
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: color }}>
+      <StatusBar style={dark ? "light" : "dark"} />
+      {page && (
+        <WebView
+          key={page.id}
+          ref={web}
+          source={page.source}
+          originWhitelist={["*"]}
+          style={{ flex: 1, backgroundColor: color }}
+          onMessage={({ nativeEvent }) => {
+            hear(JSON.parse(nativeEvent.data)).catch((err) => console.warn("Hollow", err));
+          }}
+          // The page never leads anywhere else. Links open in the browser.
+          onShouldStartLoadWithRequest={({ url }) => {
+            if (url === page.source.baseUrl || url.startsWith("about:")) return true;
+            void follow(url);
+            return false;
+          }}
+          setSupportMultipleWindows={false}
+          // The phone stopped the page to save memory.
+          onRenderProcessGone={() => void open(place.current)}
+          onContentProcessDidTerminate={() => void open(place.current)}
+          // The page follows the phone's text size itself.
+          textZoom={100}
+          setBuiltInZoomControls={false}
+          overScrollMode="never"
+          bounces={false}
+          automaticallyAdjustContentInsets={false}
+          contentInsetAdjustmentBehavior="never"
+          hideKeyboardAccessoryView
+          keyboardDisplayRequiresUserAction={false}
+          allowsInlineMediaPlayback
+          allowsFullscreenVideo
+          allowsLinkPreview={false}
+          webviewDebuggingEnabled={__DEV__}
+        />
+      )}
+    </KeyboardAvoidingView>
+  );
+}
+
+async function follow(url: string) {
+  if (/^(https?|mailto|tel):/i.test(url)) await Linking.openURL(url);
 }

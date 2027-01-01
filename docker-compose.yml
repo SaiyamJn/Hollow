@@ -1,7 +1,55 @@
-# Production stack: Postgres + Redis + API + Nginx (web + reverse proxy).
-# See DEPLOYMENT.md for full Linux server setup.
+# Everything Hollow needs on a server. See DEPLOYMENT.md.
 
 services:
+  # What the world talks to: /api and /socket.io go to the backend, the rest to the app.
+  web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.web
+    ports:
+      - "${HOST_PORT:-8080}:80"
+    depends_on:
+      - app
+      - backend
+    restart: unless-stopped
+
+  app:
+    build:
+      context: ./frontend
+      args:
+        SITE_URL: ${SITE_URL:-}
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/login"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+    restart: unless-stopped
+
+  backend:
+    build: ./backend
+    environment:
+      # The entrypoint makes DATABASE_URL from this. Don't set DATABASE_URL here.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
+      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}"
+      CONTENT_ENCRYPTION_KEY: "${CONTENT_ENCRYPTION_KEY:?Set CONTENT_ENCRYPTION_KEY in .env}"
+      PORT: "4000"
+      UPLOAD_DIR: /data/uploads
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:4000/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+    restart: unless-stopped
+
   postgres:
     image: postgres:16-alpine
     environment:
@@ -15,48 +63,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
-    restart: unless-stopped
-
-  redis:
-    image: redis:7-alpine
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
-    restart: unless-stopped
-
-  backend:
-    build: ./backend
-    environment:
-      # Entrypoint builds DATABASE_URL from this (URL-encoded) — do not set DATABASE_URL here.
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme}
-      REDIS_URL: redis://redis:6379
-      JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env}"
-      CONTENT_ENCRYPTION_KEY: "${CONTENT_ENCRYPTION_KEY:?Set CONTENT_ENCRYPTION_KEY in .env}"
-      PORT: "4000"
-      UPLOAD_DIR: /data/uploads
-      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      CORS_ORIGIN: ${CORS_ORIGIN:-}
-      NODE_ENV: production
-    volumes:
-      - uploads:/data/uploads
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    restart: unless-stopped
-
-  web:
-    build:
-      context: .
-      dockerfile: deploy/Dockerfile.web
-    ports:
-      - "${HOST_PORT:-8080}:80"
-    depends_on:
-      - backend
     restart: unless-stopped
 
 volumes:

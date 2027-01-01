@@ -1,0 +1,2 @@
+*.sh text eol=lf
+mobile/src/interface.json -diff linguist-generated

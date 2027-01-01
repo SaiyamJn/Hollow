@@ -1,570 +1,265 @@
-import axios from "axios";
-import { useAuthStore } from "../stores/auth";
-import { useAdminStore } from "../stores/admin";
-import { useUnlockStore } from "../stores/unlock";
-import { deviceAuthMeta } from "./deviceInfo";
-import { disconnectSocket } from "./socket";
-import { enqueueRequest, initWebOfflineSync, type QueuedRequest } from "./offlineQueue";
+import { useAdmin } from "@/stores/admin";
+import { useAuth } from "@/stores/auth";
+import { device } from "./device";
+import { API_BASE, lookForServer } from "./server";
+import { endSession } from "./session";
 import type {
   AdminStats,
   AuthSession,
-  Backlink,
   ChecklistItem,
-  DailyNote,
   GraphData,
+  Health,
+  LibraryTrash,
+  LinkedPage,
+  NewTask,
   Notebook,
   Page,
   PageMeta,
   QuickNote,
   RecentPage,
+  SearchResults,
   Section,
   Tag,
   Task,
-  TaskFocus,
-  TaskRepeatRule,
+  TaskClasses,
+  TaskPatch,
+  TaskResult,
   TrashedPage,
   User,
 } from "./types";
 
-// Empty string must not win: Docker sets VITE_API_URL= which would bypass ?? and
-// POST to /auth/... (SPA) → nginx 405. Always prefer a real base, default /api.
-const apiBase = (import.meta.env.VITE_API_URL as string | undefined)?.trim() || "/api";
-
-const api = axios.create({
-  baseURL: apiBase,
-});
-
-api.interceptors.request.use((config) => {
-  const token = useAuthStore.getState().token;
-  if (token) config.headers.Authorization = `Bearer ${token}`;
-  config.headers["X-Timezone-Offset"] = String(-new Date().getTimezoneOffset());
-  return config;
-});
-
-/** Admin console uses a separate JWT (ADMIN_EMAIL / ADMIN_PASSWORD). */
-const adminApi = axios.create({
-  baseURL: apiBase,
-});
-
-adminApi.interceptors.request.use((config) => {
-  const token = useAdminStore.getState().token;
-  if (token) config.headers.Authorization = `Bearer ${token}`;
-  return config;
-});
-
-adminApi.interceptors.response.use(undefined, (error) => {
-  const status = error.response?.status;
-  if (status === 401) useAdminStore.getState().logout();
-  return Promise.reject(error);
-});
-
-const SESSION_ENDED = new Set([
-  "Invalid or expired token",
-  "Session ended. Please sign in again.",
-]);
-
-// Expired/invalid JWT -> drop the session and land on /login. A 401 with a
-// section-password message is NOT a session problem, so leave those alone.
-api.interceptors.response.use(undefined, (error) => {
-  const status = error.response?.status;
-  const message = error.response?.data?.error;
-  if (status === 401 && typeof message === "string" && SESSION_ENDED.has(message)) {
-    useAuthStore.getState().logout();
-    useUnlockStore.getState().clearAll();
-    disconnectSocket();
+export class ApiError extends Error {
+  constructor(
+    /** 0 when the server couldn't be reached. */
+    public status: number,
+    message: string
+  ) {
+    super(message);
   }
-
-  const config = error.config;
-  const isNetworkError = !error.response;
-  const method = config?.method?.toLowerCase();
-  const isWrite = method && method !== "get";
-  const url = String(config?.url ?? "");
-  const isAuth = url.includes("/auth/");
-
-  if (isNetworkError && isWrite && !isAuth && config && !(config as any).__queued) {
-    try {
-      enqueueRequest({
-        method: config.method!,
-        url: config.url!,
-        data: config.data ? (typeof config.data === "string" ? JSON.parse(config.data) : config.data) : undefined,
-        headers: config.headers?.["x-section-password"]
-          ? { "x-section-password": String(config.headers["x-section-password"]) }
-          : undefined,
-      });
-      (error as any).queued = true;
-    } catch {
-      // ignore JSON parse failure
-    }
+  get offline() {
+    return this.status === 0;
   }
+}
 
-  return Promise.reject(error);
-});
+/** What to tell the person when something failed. */
+export function errorText(err: unknown, fallback = "Something went wrong. Try again.") {
+  return err instanceof ApiError ? err.message : fallback;
+}
 
-export function initOfflineSync(onSuccess?: () => void) {
-  return initWebOfflineSync((req: QueuedRequest) => {
-    return api.request({
-      method: req.method,
-      url: req.url,
-      data: req.data,
-      headers: req.headers,
+const SESSION_ENDED = new Set(["Invalid or expired token", "Session ended. Please sign in again."]);
+
+interface Options {
+  body?: unknown;
+  /** Section or notebook password. Lives in memory only. */
+  password?: string;
+  headers?: Record<string, string>;
+  /** Lets a last save finish while the tab closes. Browsers cap these bodies at 64 KB. */
+  keepalive?: boolean;
+  signal?: AbortSignal;
+  token?: string | null;
+}
+
+export async function request<T>(method: string, path: string, options: Options = {}): Promise<T> {
+  const { body, password, headers, keepalive, signal } = options;
+  const token = "token" in options ? options.token : useAuth.getState().token;
+  const form = body instanceof FormData;
+  // Phones can wait minutes for an address that isn't on this network. Uploads take as long as they take.
+  const limit = new AbortController();
+  const timer = form ? undefined : setTimeout(() => limit.abort(), method === "GET" ? 12_000 : 20_000);
+  signal?.addEventListener("abort", () => limit.abort());
+  let res: Response;
+  try {
+    res = await fetch(API_BASE + path, {
+      method,
+      signal: limit.signal,
+      keepalive,
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(body !== undefined && !form ? { "Content-Type": "application/json" } : {}),
+        // Headers can't hold most scripts, so passwords are sent percent-encoded.
+        "x-hollow-encoded": "1",
+        ...(password ? { "x-section-password": encodeURIComponent(password) } : {}),
+        "X-Timezone-Offset": String(-new Date().getTimezoneOffset()),
+        ...headers,
+      },
+      body: body === undefined ? undefined : form ? body : JSON.stringify(body),
     });
-  }, onSuccess);
+    // Something answered, but Hollow behind it is down or starting.
+    if (res.status >= 502 && res.status <= 504) throw new Error(res.statusText);
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    void lookForServer();
+    throw new ApiError(0, "Can't reach Hollow right now. Check your connection.");
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (res.status === 204) return undefined as T;
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const message = data?.error ?? (res.status >= 500 ? "Hollow is having trouble. Try again in a moment." : "That didn't work. Try again.");
+    // Only end the session if the rejected token is still the one in use.
+    if (res.status === 401 && SESSION_ENDED.has(message) && token && token === useAuth.getState().token) endSession();
+    throw new ApiError(res.status, message);
+  }
+  return data as T;
 }
 
-function sectionHeaders(password?: string) {
-  return password ? { "x-section-password": password } : {};
-}
+const get = <T>(path: string, options?: Options) => request<T>("GET", path, options);
+const post = <T>(path: string, body?: unknown, options?: Options) => request<T>("POST", path, { ...options, body });
+const put = <T>(path: string, body: unknown, options?: Options) => request<T>("PUT", path, { ...options, body });
+const patch = <T>(path: string, body: unknown, options?: Options) => request<T>("PATCH", path, { ...options, body });
+const del = (path: string, permanent = false) => request<void>("DELETE", path + (permanent ? "?permanent=true" : ""));
 
-// ---- auth ----
-export async function register(email: string, password: string, name: string, username: string) {
-  const { data } = await api.post<{ token: string; user: User }>("/auth/register", {
-    email,
-    password,
-    name,
-    username,
-    ...deviceAuthMeta(),
-  });
-  return data;
-}
-
-/** `login` may be email or username. */
-export async function login(login: string, password: string) {
-  const { data } = await api.post<{ token: string; user: User }>("/auth/login", {
-    login,
-    password,
-    ...deviceAuthMeta(),
-  });
-  return data;
-}
-
-export async function fetchAuthSessions() {
-  const { data } = await api.get<{ sessions: AuthSession[] }>("/auth/sessions");
-  return data.sessions;
-}
-
-export async function revokeAuthSession(id: string) {
-  const { data } = await api.delete<{ ok: boolean; current: boolean }>(`/auth/sessions/${id}`);
-  return data;
-}
-
-export async function revokeOtherAuthSessions() {
-  const { data } = await api.post<{ ok: boolean; revoked: number }>("/auth/sessions/revoke-others");
-  return data;
-}
-
-export async function logoutAuthSession() {
-  await api.post("/auth/logout");
-}
-
-export async function updateAccount(input: {
+// ── Account ──
+type SignedIn = { token: string; user: User };
+export const register = (input: { email: string; password: string; name: string; username: string }) =>
+  post<SignedIn>("/auth/register", { ...input, ...device() }, { token: null });
+/** `login` is an email or a username. */
+export const signIn = (login: string, password: string) =>
+  post<SignedIn>("/auth/login", { login, password, ...device() }, { token: null });
+export const signOutSession = (token: string) => post("/auth/logout", undefined, { token, keepalive: true });
+export const fetchMe = () => get<{ user: User }>("/auth/me").then((r) => r.user);
+export const updateAccount = (input: {
   currentPassword?: string;
   name?: string;
   username?: string;
   email?: string;
   newPassword?: string;
-}) {
-  const { data } = await api.patch<{ user: User; revoked: number }>("/auth/account", input);
-  return data;
-}
+}) => patch<{ user: User; revoked: number }>("/auth/account", input);
+export const deleteAccount = (password: string) => post<void>("/auth/account/delete", { password });
+export const fetchSessions = () => get<{ sessions: AuthSession[] }>("/auth/sessions").then((r) => r.sessions);
+export const endOneSession = (id: string) => request<{ current: boolean }>("DELETE", `/auth/sessions/${id}`);
+export const endOtherSessions = () => post<{ revoked: number }>("/auth/sessions/revoke-others");
+export const fetchPreferences = () =>
+  get<{ preferences: Record<string, unknown> }>("/auth/preferences").then((r) => r.preferences);
+export const savePreferences = (preferences: Record<string, unknown>) =>
+  put<{ preferences: Record<string, unknown> }>("/auth/preferences", { preferences });
+export const exportData = () => get<unknown>("/export");
+export const fetchHealth = () => get<Health>("/health", { token: null });
 
-// ---- notebooks / sections ----
-export async function fetchNotebooks() {
-  const { data } = await api.get<Notebook[]>("/notebooks");
-  return data;
-}
+// ── Notebooks and sections ──
+export const fetchNotebooks = () => get<Notebook[]>("/notebooks");
+export const createNotebook = (title: string) => post<Notebook>("/notebooks", { title });
+export const renameNotebook = (id: string, title: string) => patch<Notebook>(`/notebooks/${id}`, { title });
+export const deleteNotebook = (id: string, permanent = false) => del(`/notebooks/${id}`, permanent);
+export const restoreNotebook = (id: string) => post(`/notebooks/${id}/restore`);
+export const createSection = (notebookId: string, title: string, password?: string) =>
+  post<Section>(`/notebooks/${notebookId}/sections`, { title }, { password });
+export const renameSection = (id: string, title: string) => patch<Section>(`/sections/${id}`, { title });
+export const deleteSection = (id: string, permanent = false) => del(`/sections/${id}`, permanent);
+export const restoreSection = (id: string) => post(`/sections/${id}/restore`);
+export const fetchLibraryTrash = () => get<LibraryTrash>("/notebooks/trash");
+export const reorderSections = (notebookId: string, ids: string[]) =>
+  post(`/notebooks/${notebookId}/sections/reorder`, { ids });
+export const reorderPages = (sectionId: string, ids: string[]) => post(`/sections/${sectionId}/pages/reorder`, { ids });
+export const fetchGraph = (notebookId: string) => get<GraphData>(`/notebooks/${notebookId}/graph`);
 
-export async function createNotebook(title: string) {
-  const { data } = await api.post<Notebook>("/notebooks", { title });
-  return data;
-}
+export type Lockable = "notebooks" | "sections";
+export const lock = (kind: Lockable, id: string, password: string) => post(`/${kind}/${id}/lock`, { password });
+export const unlock = (kind: Lockable, id: string, password: string) => post(`/${kind}/${id}/unlock`, { password });
+export const removeLock = (kind: Lockable, id: string, password: string) =>
+  post(`/${kind}/${id}/remove-lock`, { password });
 
-export async function renameNotebook(id: string, title: string) {
-  const { data } = await api.patch<Notebook>(`/notebooks/${id}`, { title });
-  return data;
-}
-
-export async function deleteNotebook(id: string) {
-  await api.delete(`/notebooks/${id}`);
-}
-
-export async function createSection(notebookId: string, title: string, notebookPassword?: string) {
-  const { data } = await api.post<Section>(
-    `/notebooks/${notebookId}/sections`,
-    { title },
-    { headers: sectionHeaders(notebookPassword) }
+// ── Pages ──
+export const createPage = (sectionId: string, title: string, password?: string) =>
+  post<PageMeta & { sectionId: string; notebookId: string }>(`/sections/${sectionId}/pages`, { title }, { password });
+export const fetchPage = (id: string, password?: string) => get<Page>(`/pages/${id}`, { password });
+export const savePage = (
+  id: string,
+  content: string,
+  options: { password?: string; live?: boolean; baseUpdatedAt?: string; keepalive?: boolean } = {}
+) =>
+  put<PageMeta>(
+    `/pages/${id}`,
+    { content, baseUpdatedAt: options.baseUpdatedAt },
+    {
+      password: options.password,
+      keepalive: options.keepalive,
+      headers: options.live ? { "x-hollow-collab": "1" } : undefined,
+    }
   );
-  return data;
-}
-
-export async function renameSection(sectionId: string, title: string) {
-  const { data } = await api.patch<Section>(`/sections/${sectionId}`, { title });
-  return data;
-}
-
-export async function deleteSection(sectionId: string) {
-  await api.delete(`/sections/${sectionId}`);
-}
-
-export async function lockNotebook(notebookId: string, password: string) {
-  await api.post(`/notebooks/${notebookId}/lock`, { password });
-}
-
-export async function unlockNotebook(notebookId: string, password: string) {
-  await api.post(`/notebooks/${notebookId}/unlock`, { password });
-}
-
-export async function lockSection(sectionId: string, password: string) {
-  await api.post(`/sections/${sectionId}/lock`, { password });
-}
-
-export async function unlockSection(sectionId: string, password: string) {
-  await api.post(`/sections/${sectionId}/unlock`, { password });
-}
-
-export async function removeNotebookLock(notebookId: string, password: string) {
-  await api.post(`/notebooks/${notebookId}/remove-lock`, { password });
-}
-
-export async function removeSectionLock(sectionId: string, password: string) {
-  await api.post(`/sections/${sectionId}/remove-lock`, { password });
-}
-
-// ---- pages ----
-export async function createPage(sectionId: string, title: string, sectionPassword?: string) {
-  const { data } = await api.post<PageMeta & { sectionId: string }>(
-    `/sections/${sectionId}/pages`,
-    { title },
-    { headers: sectionHeaders(sectionPassword) }
+export const renamePage = (id: string, title: string) => patch<LinkedPage>(`/pages/${id}`, { title });
+export const movePage = (id: string, sectionId: string, from?: string, to?: string) =>
+  patch<LinkedPage>(
+    `/pages/${id}`,
+    { sectionId },
+    { password: from, headers: to ? { "x-target-section-password": encodeURIComponent(to) } : undefined }
   );
-  return data;
-}
+export const deletePage = (id: string, permanent = false) => del(`/pages/${id}`, permanent);
+export const restorePage = (id: string) => post<TrashedPage>(`/pages/${id}/restore`);
+export const fetchTrashedPages = () => get<TrashedPage[]>("/pages/trash");
+export const fetchRecentPages = (limit = 8) => get<RecentPage[]>(`/pages/recent?limit=${limit}`);
+export const fetchBacklinks = (id: string) => get<LinkedPage[]>(`/pages/${id}/backlinks`);
+export const fetchOutlinks = (id: string) => get<LinkedPage[]>(`/pages/${id}/outlinks`);
+export const addTag = (pageId: string, name: string) => post<Tag>(`/pages/${pageId}/tags`, { name });
+export const removeTag = (pageId: string, tagId: string) => del(`/pages/${pageId}/tags/${tagId}`);
 
-export async function fetchPage(pageId: string, sectionPassword?: string) {
-  const { data } = await api.get<Page>(`/pages/${pageId}`, { headers: sectionHeaders(sectionPassword) });
-  return data;
-}
+/** Opens today's journal page, in the person's own time zone. */
+export const openDaily = (password?: string) =>
+  post<{ id: string; title: string; sectionId: string; notebookId: string; created: boolean }>(
+    "/pages/daily",
+    { date: new Date().toLocaleDateString("en-CA") },
+    { password }
+  );
 
-export async function savePageContent(pageId: string, content: string, sectionPassword?: string) {
-  const { data } = await api.put<Page>(`/pages/${pageId}`, { content }, { headers: sectionHeaders(sectionPassword) });
-  return data;
-}
-
-export async function renamePage(pageId: string, title: string) {
-  const { data } = await api.patch<PageMeta>(`/pages/${pageId}`, { title });
-  return data;
-}
-
-export async function movePage(pageId: string, sectionId: string) {
-  const { data } = await api.patch<PageMeta>(`/pages/${pageId}`, { sectionId });
-  return data;
-}
-
-export async function uploadPageFile(pageId: string, file: File, sectionPassword?: string) {
+export async function uploadFile(pageId: string, file: File, password?: string) {
   const form = new FormData();
   form.append("file", file);
-  const { data } = await api.post<{ url: string }>(`/pages/${pageId}/uploads`, form, {
-    headers: {
-      ...sectionHeaders(sectionPassword),
-      "Content-Type": "multipart/form-data",
-    },
-  });
-  return data.url;
+  const { url } = await post<{ url: string }>(`/pages/${pageId}/uploads`, form, { password });
+  // Absolute, because the address is stored in the page and read by other clients.
+  return new URL(API_BASE + url, window.location.origin).href;
 }
 
-export function publicUploadUrl(relativePath: string) {
-  const base = apiBase.startsWith("http")
-    ? apiBase
-    : `${window.location.origin}${apiBase.startsWith("/") ? apiBase : `/${apiBase}`}`;
-  const clean = base.replace(/\/$/, "");
-  const path = relativePath.startsWith("/") ? relativePath : `/${relativePath}`;
-  return `${clean}${path}`;
-}
-
-export async function reorderSections(notebookId: string, ids: string[]) {
-  await api.post(`/notebooks/${notebookId}/sections/reorder`, { ids });
-}
-
-export async function reorderPages(sectionId: string, ids: string[]) {
-  await api.post(`/sections/${sectionId}/pages/reorder`, { ids });
-}
-
-/** Soft-delete into the recycle bin (kept 7 days). */
-export async function deletePage(pageId: string) {
-  await api.delete(`/pages/${pageId}`);
-}
-
-export async function deletePagePermanent(pageId: string) {
-  await api.delete(`/pages/${pageId}`, { params: { permanent: "true" } });
-}
-
-export async function restorePage(pageId: string) {
-  const { data } = await api.post<TrashedPage>(`/pages/${pageId}/restore`);
-  return data;
-}
-
-export async function fetchTrashedPages() {
-  const { data } = await api.get<TrashedPage[]>("/pages/trash");
-  return data;
-}
-
-export async function fetchBacklinks(pageId: string) {
-  const { data } = await api.get<Backlink[]>(`/pages/${pageId}/backlinks`);
-  return data;
-}
-
-export async function fetchOutlinks(pageId: string) {
-  const { data } = await api.get<Backlink[]>(`/pages/${pageId}/outlinks`);
-  return data;
-}
-
-export async function fetchRecentPages(limit = 8) {
-  const { data } = await api.get<RecentPage[]>("/pages/recent", { params: { limit } });
-  return data;
-}
-
-// "en-CA" formats as YYYY-MM-DD in the user's local timezone.
-function todayISO() {
-  return new Date().toLocaleDateString("en-CA");
-}
-
-export async function openDailyNote() {
-  const { data } = await api.post<DailyNote>("/pages/daily", { date: todayISO() });
-  return data;
-}
-
-// ---- graph ----
-export async function fetchGraph(notebookId: string) {
-  const { data } = await api.get<GraphData>(`/notebooks/${notebookId}/graph`);
-  return data;
-}
-
-// ---- quick notes ----
-export async function fetchQuickNotes(includeArchived: boolean, trashed = false) {
-  const { data } = await api.get<QuickNote[]>("/quick-notes", {
-    params: {
-      ...(includeArchived ? { archived: "true" } : {}),
-      ...(trashed ? { trashed: "true" } : {}),
-    },
-  });
-  return data;
-}
-
-export async function createQuickNote(input: {
-  title?: string;
-  content?: string;
-  color?: string;
-  kind?: "note" | "list";
-  items?: ChecklistItem[];
-  archived?: boolean;
-}) {
-  const { data } = await api.post<QuickNote>("/quick-notes", input);
-  return data;
-}
-
-export async function updateQuickNote(
-  id: string,
-  patch: Partial<Pick<QuickNote, "title" | "content" | "color" | "pinned" | "archived" | "items">>
-) {
-  const { data } = await api.patch<QuickNote>(`/quick-notes/${id}`, patch);
-  return data;
-}
-
-export async function reorderQuickNotes(ids: string[]) {
-  await api.post("/quick-notes/reorder", { ids });
-}
-
-/** Soft-delete into the recycle bin (kept 7 days). */
-export async function deleteQuickNote(id: string) {
-  await api.delete(`/quick-notes/${id}`);
-}
-
-export async function deleteQuickNotePermanent(id: string) {
-  await api.delete(`/quick-notes/${id}`, { params: { permanent: "true" } });
-}
-
-export async function restoreQuickNote(id: string) {
-  const { data } = await api.post<QuickNote>(`/quick-notes/${id}/restore`);
-  return data;
-}
-
-// ---- tasks ----
-export async function fetchTasks() {
-  const { data } = await api.get<Task[]>("/tasks");
-  return data;
-}
-
-export async function fetchTask(id: string) {
-  const { data } = await api.get<Task>(`/tasks/${id}`);
-  return data;
-}
-
-export async function fetchTrashedTasks() {
-  const { data } = await api.get<Task[]>("/tasks", { params: { trashed: "true" } });
-  return data;
-}
-
-export async function createTask(input: {
-  title: string;
-  description?: string;
-  group?: string;
-  dueAt?: string;
-  parentTaskId?: string;
-  starred?: boolean;
-  focus?: TaskFocus;
-  repeatRule?: TaskRepeatRule | null;
-  repeatDays?: number[] | null;
-  repeatInterval?: number | null;
-  repeatEnd?: "never" | "on" | "after" | null;
-  repeatUntil?: string | null;
-  repeatCount?: number | null;
-}) {
-  const { data } = await api.post<Task>("/tasks", input);
-  return data;
-}
-
-export type TaskMutationResult = Task & {
-  spawnedTask?: Task | null;
-  rolledBackTaskId?: string | null;
+// ── Quick notes ──
+export type NoteInput = Partial<Pick<QuickNote, "title" | "content" | "color" | "pinned" | "archived">> & {
+  items?: ChecklistItem[] | null;
 };
+export const fetchNotes = () => get<QuickNote[]>("/quick-notes?archived=true");
+export const fetchTrashedNotes = () => get<QuickNote[]>("/quick-notes?trashed=true");
+/** Sending the same `id` again updates that note instead of adding another. */
+export const createNote = (input: NoteInput & { id?: string; kind: QuickNote["kind"] }, keepalive = false) =>
+  post<QuickNote>("/quick-notes", input, { keepalive });
+/** Refused with 409 when the text changed after `baseUpdatedAt`. */
+export const updateNote = (id: string, input: NoteInput & { baseUpdatedAt?: string }, keepalive = false) =>
+  patch<QuickNote>(`/quick-notes/${id}`, input, { keepalive });
+export const reorderNotes = (ids: string[]) => post("/quick-notes/reorder", { ids });
+export const deleteNote = (id: string, permanent = false) => del(`/quick-notes/${id}`, permanent);
+export const restoreNote = (id: string) => post<QuickNote>(`/quick-notes/${id}/restore`);
 
-const taskMutationQueue = new Map<string, Promise<unknown>>();
+// ── Tasks ──
+export const fetchTasks = () => get<Task[]>("/tasks");
+export const fetchTrashedTasks = () => get<Task[]>("/tasks?trashed=true");
+/** Sending the same `id` again changes nothing. */
+export const createTask = (input: NewTask & { id: string }) => post<Task>("/tasks", input);
+export const updateTask = (id: string, input: TaskPatch) => patch<TaskResult>(`/tasks/${id}`, input);
+export const deleteTask = (id: string, permanent = false) => del(`/tasks/${id}`, permanent);
+export const restoreTask = (id: string) => post<Task>(`/tasks/${id}/restore`);
+export const fetchTaskClasses = () => get<TaskClasses>("/tasks/classes");
+export const saveTaskClasses = (classes: string[], defaultClass?: string) =>
+  put<TaskClasses>("/tasks/classes/order", { classes, defaultClass });
+export const renameTaskClass = (oldName: string, newName: string) => post("/tasks/classes/rename", { oldName, newName });
+export const deleteTaskClass = (name: string) => post("/tasks/classes/delete", { name });
 
-function enqueueTaskMutation<T>(id: string, work: () => Promise<T>): Promise<T> {
-  const prev = taskMutationQueue.get(id) ?? Promise.resolve();
-  const next = prev.catch(() => undefined).then(work);
-  taskMutationQueue.set(id, next);
-  next.finally(() => {
-    if (taskMutationQueue.get(id) === next) taskMutationQueue.delete(id);
-  });
-  return next;
-}
+// ── Search ──
+export const search = (query: string, signal?: AbortSignal) =>
+  get<SearchResults>(`/search?q=${encodeURIComponent(query)}`, { signal });
 
-export async function updateTask(
-  id: string,
-  patch: {
-    title?: string;
-    description?: string;
-    group?: string;
-    done?: boolean;
-    starred?: boolean;
-    focus?: TaskFocus;
-    dueAt?: string | null;
-    repeatRule?: TaskRepeatRule | null;
-    repeatDays?: number[] | null;
-    repeatInterval?: number | null;
-    repeatEnd?: "never" | "on" | "after" | null;
-    repeatUntil?: string | null;
-    repeatCount?: number | null;
+// ── Admin (separate sign-in) ──
+export const adminSignIn = (email: string, password: string) =>
+  post<{ token: string; email: string }>("/admin/login", { email, password }, { token: null });
+
+async function asAdmin<T>(run: (token: string | null) => Promise<T>) {
+  try {
+    return await run(useAdmin.getState().token);
+  } catch (err) {
+    // 403: the admin changed since this sign-in, or was switched off.
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) useAdmin.getState().signOut();
+    throw err;
   }
-): Promise<TaskMutationResult> {
-  return enqueueTaskMutation(id, async () => {
-    const { data } = await api.patch<TaskMutationResult>(`/tasks/${id}`, patch);
-    if (patch.done) {
-      void import("./notify").then((m) => m.dismissTaskNotification(id)).catch(() => undefined);
-    }
-    return data;
-  });
 }
-
-/** Soft-delete into the recycle bin (kept 7 days). */
-export async function deleteTask(id: string) {
-  await api.delete(`/tasks/${id}`);
-  void import("./notify").then((m) => m.dismissTaskNotification(id)).catch(() => undefined);
-}
-
-export async function deleteTaskPermanent(id: string) {
-  await api.delete(`/tasks/${id}`, { params: { permanent: "true" } });
-  void import("./notify").then((m) => m.dismissTaskNotification(id)).catch(() => undefined);
-}
-
-export async function restoreTask(id: string) {
-  const { data } = await api.post<Task>(`/tasks/${id}/restore`);
-  return data;
-}
-
-export interface TaskClassesData {
-  classes: string[];
-  defaultClass: string;
-}
-
-export async function fetchTaskClasses(): Promise<TaskClassesData> {
-  const { data } = await api.get<TaskClassesData>("/tasks/classes");
-  return data;
-}
-
-export async function updateTaskClassesOrder(classes: string[], defaultClass?: string) {
-  const { data } = await api.put<{ ok: boolean; classes: string[]; defaultClass: string }>("/tasks/classes/order", {
-    classes,
-    defaultClass,
-  });
-  return data;
-}
-
-export async function renameTaskClass(oldName: string, newName: string) {
-  const { data } = await api.post<{ ok: boolean; oldName: string; newName: string }>("/tasks/classes/rename", {
-    oldName,
-    newName,
-  });
-  return data;
-}
-
-export async function deleteTaskClass(name: string) {
-  const { data } = await api.post<{ ok: boolean; name: string }>("/tasks/classes/delete", {
-    name,
-  });
-  return data;
-}
-
-interface HealthInfo {
-  ok: boolean;
-  name?: string;
-  version?: string;
-  service?: string;
-  time?: string;
-}
-
-export async function fetchHealth() {
-  const { data } = await api.get<HealthInfo>("/health");
-  return data;
-}
-
-// ---- admin ----
-export async function adminLogin(email: string, password: string) {
-  // Use the shared client without requiring an admin session yet.
-  const { data } = await api.post<{ token: string; email: string }>("/admin/login", {
-    email,
-    password,
-  });
-  return data;
-}
-
-export async function fetchAdminStats() {
-  const { data } = await adminApi.get<AdminStats>("/admin/stats");
-  return data;
-}
-
-export async function deleteAdminUser(userId: string) {
-  await adminApi.delete(`/admin/users/${userId}`);
-}
-
-// ---- tags ----
-export async function addTagToPage(pageId: string, name: string) {
-  const { data } = await api.post<Tag>(`/pages/${pageId}/tags`, { name });
-  return data;
-}
-
-export async function removeTagFromPage(pageId: string, tagId: string) {
-  await api.delete(`/pages/${pageId}/tags/${tagId}`);
-}
-
-// ---- preferences ----
-export async function fetchPreferences(): Promise<Record<string, any>> {
-  const { data } = await api.get<{ preferences: Record<string, any> }>("/auth/preferences");
-  return data?.preferences ?? {};
-}
-
-export async function updatePreferences(preferences: Record<string, any>): Promise<Record<string, any>> {
-  const { data } = await api.put<{ preferences: Record<string, any> }>("/auth/preferences", { preferences });
-  return data?.preferences ?? {};
-}
-
+export const fetchAdminStats = () => asAdmin((token) => get<AdminStats>("/admin/stats", { token }));
+export const setUserPassword = (id: string, password: string) =>
+  asAdmin((token) => post<{ signedOut: number }>(`/admin/users/${id}/password`, { password }, { token }));
+export const deleteUser = (id: string) =>
+  asAdmin((token) => request<void>("DELETE", `/admin/users/${id}`, { token }));

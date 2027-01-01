@@ -51,25 +51,25 @@ Your phone / PC (any network)
                 │
                 ▼
          Ubuntu host (Docker Compose)
-         ├─ web (Nginx)   HOST_PORT → container :80
-         ├─ backend API   :4000 (internal)
-         ├─ PostgreSQL
-         └─ Redis
+         ├─ web (Nginx)     HOST_PORT → container :80
+         ├─ app (Next.js)   :3000 (internal)
+         ├─ backend (API)   :4000 (internal)
+         └─ PostgreSQL
 ```
 
 Architecture inside Docker:
 
 ```
 Nginx (published as HOST_PORT on the host)   ← compose service `web`
-├─ /            → static React SPA
 ├─ /api/*       → backend:4000  (prefix stripped)
-└─ /socket.io/* → backend:4000  (WebSockets)
+├─ /socket.io/* → backend:4000  (WebSockets)
+└─ /            → app:3000
 ```
 
 `HOST_PORT` in `.env` controls the host listen port (commonly `80` or `8080`).
 
-Mobile apps point `EXPO_PUBLIC_API_URL` at `http://YOUR_PUBLIC_IP/api`
-(or Tailscale / domain equivalent). The path **must** include `/api`.
+The phone app starts with the address built into it (`EXPO_PUBLIC_API_URL`), and
+people can type another one on its sign-in screen.
 
 ---
 
@@ -81,6 +81,8 @@ Mobile apps point `EXPO_PUBLIC_API_URL` at `http://YOUR_PUBLIC_IP/api`
 - [ ] Ethernet preferred over Wi‑Fi
 - [ ] Router uses DHCP (reserve a LAN IP if you can — §4.3)
 - [ ] Know which ports are forwarded to this machine (e.g. **80** and **81**)
+- [ ] About **2 GB of free memory** for the build. With less, add swap first:
+      `sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile`
 - [ ] This Hollow git repo URL
 
 ---
@@ -299,6 +301,8 @@ openssl rand -hex 32
 | `CONTENT_ENCRYPTION_KEY` | **Required** third hex secret. Encrypts pages / notes / tasks at rest. Without it, creates fail |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Admin console login at `/admin/login` (min 8 char password). Leave empty to disable |
 | `HOST_PORT` | Host port published by Nginx. Use **`80`** if that port is forwarded to this machine; otherwise `8080` |
+| `ALLOW_REGISTRATION` | `false` closes sign-up. Do that once everybody you want has an account, above all on a public address |
+| `SITE_URL` | Optional; the public address, used for the picture shown when someone shares a link. Needs a rebuild |
 | `CORS_ORIGIN` | Optional; for a real HTTPS domain later |
 
 **Critical `.env` rules:**
@@ -349,7 +353,7 @@ curl -s http://127.0.0.1/api/health
 Expect:
 
 ```json
-{"ok":true,"name":"Hollow","version":"1.0.0","service":"api",...}
+{"ok":true,"name":"Hollow","version":"2.0.0","service":"api",...}
 ```
 
 On the LAN:
@@ -368,6 +372,7 @@ If the backend crash-loops, see §15 (usually bad `.env` secrets or an outdated 
 ```bash
 cd /opt/hollow
 docker compose logs -f backend
+docker compose logs -f app
 docker compose logs -f web
 docker compose restart backend
 docker compose ps
@@ -563,8 +568,15 @@ the installable app only *connects* to the server over the network.
 | Tailscale, port 80 | `http://100.x.y.z/api` |
 | Cloudflare HTTPS | `https://notes.example.com/api` |
 
-Always include the `/api` suffix. That value is **baked into** release binaries
-at build time (not changeable later without rebuilding).
+Always include the `/api` suffix. That value is built into the app as the address
+it starts with. On the sign-in screen, **Server** changes it without a new build;
+there the plain address (`192.168.29.109:8080`) is enough.
+
+The app needs **Android System WebView 111** or newer (the Play Store keeps it up
+to date), or **iOS 16.4**.
+
+**Update the server first**, then the phones. Older phone apps keep working with a
+newer server, but a new app may ask an old server for things it doesn't know.
 
 ### 11.1 Dev against production (Expo Go)
 
@@ -575,17 +587,22 @@ cd mobile
 cp .env.example .env
 # edit: EXPO_PUBLIC_API_URL=http://YOUR_PUBLIC_IP/api
 npm install
-npx expo start
+(cd ../frontend && npm install)   # once: the app packs the interface from there
+npm start
 ```
 
-Scan the QR code with Expo Go (SDK 54). Confirm Settings shows the API URL and
-`/health` is OK.
+Scan the QR code with Expo Go (SDK 54). At the bottom of Settings, **Server** shows
+the server's version when it can be reached.
 
 ### 11.2 Build an APK on your PC (recommended)
 
 Runs entirely on your laptop. The APK talks to Hollow at
 `EXPO_PUBLIC_API_URL` (already set to `http://203.192.206.63/api` in
 `mobile/.env.example` and `mobile/eas.json`).
+
+Every build script first packs the web interface into `mobile/src/interface.json`,
+which needs `npm install` in `frontend/` once. Commit that file with your changes:
+EAS builds from git.
 
 **One-time setup on Windows**
 
@@ -618,7 +635,7 @@ npm run apk:local:gradle
 
 APK path:
 
-`mobile/android/app/build/outputs/apk/release/app-release.apk`
+`mobile/android/app/build/outputs/apk/release/Hollow Ver-{version}.apk`
 
 Copy that file to your phone and install it (allow “install unknown apps”).
 Log in with the same account as the web app — data lives on the server.
@@ -660,6 +677,10 @@ Upload to Play Console (draft / internal testing track):
 npm run submit:android
 ```
 
+Google Play asks why the app may set exact alarms (`USE_EXACT_ALARM`): it reminds
+of tasks and shows a calendar. If they refuse, take that permission out of
+`mobile/app.config.js`. Reminders then come a few minutes late at times.
+
 You need a Google Play Developer account and a created app listing the first
 time. `eas submit` walks you through service-account / keystore linking.
 
@@ -685,19 +706,28 @@ crontab -e
 ```
 
 ```cron
-0 3 * * * docker compose -f /opt/hollow/docker-compose.yml exec -T postgres pg_dump -U hollow hollow | gzip > /var/backups/hollow/hollow-$(date +\%F).sql.gz
-30 3 * * * find /var/backups/hollow -name '*.sql.gz' -mtime +14 -delete
+0 3 * * * docker compose -f /opt/hollow/docker-compose.yml exec -T postgres pg_dump -U hollow --clean --if-exists hollow | gzip > /var/backups/hollow/hollow-$(date +\%F).sql.gz
+10 3 * * * docker compose -f /opt/hollow/docker-compose.yml exec -T backend tar czf - -C /data uploads > /var/backups/hollow/uploads-$(date +\%F).tar.gz
+30 3 * * * find /var/backups/hollow -name '*.gz' -mtime +14 -delete
 ```
 
-Also keep `/opt/hollow/.env` offline.
+The first line saves the database, the second the files and pictures in pages.
+
+**Keep `/opt/hollow/.env` somewhere else too.** Everything is encrypted with its
+`CONTENT_ENCRYPTION_KEY`. Without that key a backup can't be read.
 
 Restore (destructive):
 
 ```bash
 cd /opt/hollow
+docker compose stop backend
 gunzip -c /var/backups/hollow/hollow-YYYY-MM-DD.sql.gz | \
   docker compose exec -T postgres psql -U hollow hollow
+docker compose start backend
+docker compose exec -T backend tar xzf - -C /data < /var/backups/hollow/uploads-YYYY-MM-DD.tar.gz
 ```
+
+People can also save a copy of their own account: Settings → **Save a copy**.
 
 ---
 
@@ -706,9 +736,16 @@ gunzip -c /var/backups/hollow/hollow-YYYY-MM-DD.sql.gz | \
 ```bash
 cd /opt/hollow
 git pull
-docker compose up -d --build
+docker compose up -d --build --remove-orphans
 docker compose logs -f backend
 ```
+
+Make a backup (§12) before a big update. The database is brought up to date when
+the backend starts, and can't go back to an older version afterwards.
+
+**From version 1 to 2:** nothing to change in `.env`. `--remove-orphans` takes away
+the Redis container, which Hollow no longer needs. Installed phone apps of version 1
+keep working, and everybody stays signed in.
 
 If `git pull` does not include a fix you applied manually on the server, keep
 those local edits or re-apply them after pull.
@@ -737,13 +774,15 @@ df -h
 | `.env` password “ignored” after `#` | `#` starts a comment in `.env` — use hex only |
 | Prisma OpenSSL / `Error load` | Backend image needs OpenSSL (current `backend/Dockerfile`). Rebuild: `docker compose build --no-cache backend` |
 | YAML error in compose | Don’t paste passwords into `docker-compose.yml`; restore from repo / §8 |
+| Forgotten password | `/admin/login` → the person → new password. A locked section's password can't be recovered |
+| The build stops with `Killed` | Not enough memory. Add swap (§2) |
 | Migrations fail after password change | `docker compose down -v` then `up -d --build` (wipes DB — ok on fresh install) |
 | Public IP works on SSH but not Hollow | Forward **80 → LAN:80**, set `HOST_PORT=80`, `ufw allow 80/tcp` |
-| Mobile cannot login | `EXPO_PUBLIC_API_URL` must end with `/api` (production Nginx). Rebuild EAS after changing it |
+| Phone app can't sign in | On its sign-in screen, tap **Server** and type the address you use in the browser |
+| Phone app says it needs a newer system | Update *Android System WebView* and Chrome in the Play Store |
 | EAS Android build fails / no API | Set `EXPO_PUBLIC_API_URL` in `mobile/eas.json` before `eas build`; run `eas init` once |
 | Mobile HTTP blocked on device | `app.config.js` enables cleartext / ATS bypass — rebuild if you removed those |
 | Create page / note / task fails; backend log `CONTENT_ENCRYPTION_KEY or a strong JWT_SECRET` | Your `JWT_SECRET` is too short or the key is unset. On the server: `openssl rand -hex 32` → add `CONTENT_ENCRYPTION_KEY=<hex>` to `/opt/hollow/.env` → `docker compose up -d --force-recreate backend` |
-| Web register/login returns **405** | Frontend built with empty `VITE_API_URL` posts to `/auth` not `/api/auth`. Pull latest, `docker compose up -d --build` (rebuild **web**) |
 | Cloudflare login hangs over SSH | Copy the URL from the **server** terminal into your local browser; approve; confirm `~/.cloudflared/cert.pem` exists |
 
 ---
@@ -755,6 +794,7 @@ df -h
 - [ ] SSH key auth; disable password SSH if possible
 - [ ] Prefer Tailscale or HTTPS over long-term public plain HTTP
 - [ ] If exposing port 80 publicly, accept HTTP risk or add HTTPS later
+- [ ] `ALLOW_REGISTRATION=false` once everybody has an account
 - [ ] Strong `ADMIN_EMAIL` / `ADMIN_PASSWORD` (or leave unset to disable admin)
 - [ ] Regular DB backups + offline `.env` copy
 - [ ] Keep Ubuntu and images updated
@@ -767,7 +807,7 @@ df -h
 |---|---|---|
 | Infra | `docker compose -f docker-compose.dev.yml up -d` | `docker compose up -d --build` |
 | API | `cd backend && npm run dev` | container `backend` |
-| Web | `cd frontend && npm run dev` | container `web` (Nginx) |
+| Web | `cd frontend && npm run dev` → `localhost:3000` | container `app`, behind `web` (Nginx) |
 | DB URL | `localhost:5433` | `postgres:5432` inside compose |
 
 ---

@@ -1,90 +1,34 @@
 import { Router } from "express";
-import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
-import { requireAuth, AuthedRequest } from "../middleware/auth";
-import { deriveKey, encrypt, decrypt, sealAtRest, unsealAtRest, isSealedAtRest } from "../lib/encryption";
+import { sealAtRest, unsealAtRest } from "../lib/encryption";
+import { HttpError, notFound } from "../lib/http";
+import { announces, liveSection, nextPageOrder, ownedPage, title } from "../lib/library";
+import { signUploadToken } from "../lib/mediaToken";
 import { publicPage } from "../lib/sanitize";
-import { hasActiveDoc } from "../sockets/collab";
+import { destroy } from "../lib/trash";
+import { writeUpload } from "../lib/uploadStorage";
+import { openContent, sealContent, sectionKey } from "../lib/vault";
+import { renameInContent, resolveLinks } from "../lib/wikiLinks";
 import { pageUpload } from "../middleware/pageUpload";
-import { signUploadToken, verifyUploadToken } from "../lib/mediaToken";
-import { deletePageUploadDir, deleteUploadFiles, readUpload, writeUpload } from "../lib/uploadStorage";
+import { contentSaved, renameLinksInDoc, withDocsClosed } from "../sockets/collab";
 
 const router = Router();
+router.use(announces("library:changed"));
 
-// ── Public upload serving (HMAC-signed token is the capability) ─────────────
-// Must live BEFORE requireAuth so <img src> can load private uploads without
-// an Authorization header — the signed token alone proves access.
-router.get("/uploads/:uploadId", async (req, res) => {
-  const pageId = String(req.query.pageId ?? "");
-  const token = String(req.query.token ?? "");
-  const uploadId = req.params.uploadId;
+const trashedSelect = {
+  id: true,
+  title: true,
+  deletedAt: true,
+  sectionId: true,
+  updatedAt: true,
+  section: { select: { title: true, notebookId: true, notebook: { select: { title: true } } } },
+} as const;
 
-  if (!pageId || !verifyUploadToken(uploadId, pageId, token)) {
-    return res.status(401).json({ error: "Invalid upload token" });
-  }
-
-  const upload = await prisma.pageUpload.findUnique({
-    where: { id: uploadId },
-    include: { page: true },
-  });
-  if (!upload || upload.pageId !== pageId || upload.page.deletedAt) {
-    return res.status(404).json({ error: "Not found" });
-  }
-
-  try {
-    const data = await readUpload(upload.storageKey);
-    res.setHeader("Content-Type", upload.mimeType);
-    res.setHeader("Content-Disposition", `inline; filename="${upload.filename.replace(/"/g, "")}"`);
-    res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
-    res.send(data);
-  } catch {
-    res.status(404).json({ error: "File missing" });
-  }
-});
-
-router.use(requireAuth);
-
-const TRASH_MS = 7 * 24 * 60 * 60 * 1000;
-
-async function hardDeletePage(pageId: string) {
-  const uploads = await prisma.pageUpload.findMany({ where: { pageId }, select: { storageKey: true } });
-  await prisma.$transaction([
-    prisma.pageLink.deleteMany({
-      where: { OR: [{ sourcePageId: pageId }, { targetPageId: pageId }] },
-    }),
-    prisma.pageDocState.deleteMany({ where: { pageId } }),
-    prisma.page.delete({ where: { id: pageId } }),
-  ]);
-  await deleteUploadFiles(uploads.map((u) => u.storageKey));
-  await deletePageUploadDir(pageId);
-}
-
-/** Hard-delete pages that have sat in the recycle bin longer than 7 days. */
-export async function purgeExpiredPages() {
-  const cutoff = new Date(Date.now() - TRASH_MS);
-  const expired = await prisma.page.findMany({
-    where: { deletedAt: { not: null, lt: cutoff } },
-    select: { id: true },
-  });
-  if (expired.length === 0) return;
-  const ids = expired.map((p) => p.id);
-  const uploads = await prisma.pageUpload.findMany({
-    where: { pageId: { in: ids } },
-    select: { storageKey: true, pageId: true },
-  });
-  await prisma.$transaction([
-    prisma.pageLink.deleteMany({
-      where: { OR: [{ sourcePageId: { in: ids } }, { targetPageId: { in: ids } }] },
-    }),
-    prisma.pageDocState.deleteMany({ where: { pageId: { in: ids } } }),
-    prisma.page.deleteMany({ where: { id: { in: ids } } }),
-  ]);
-  await deleteUploadFiles(uploads.map((u) => u.storageKey));
-  for (const pageId of ids) await deletePageUploadDir(pageId);
-}
-
-function publicTrashedPage(page: {
+function trashedPage({
+  section,
+  ...page
+}: {
   id: string;
   title: string;
   deletedAt: Date | null;
@@ -93,26 +37,21 @@ function publicTrashedPage(page: {
   section: { title: string; notebookId: string; notebook: { title: string } };
 }) {
   return {
-    id: page.id,
-    title: page.title,
-    deletedAt: page.deletedAt,
-    sectionId: page.sectionId,
-    sectionTitle: page.section.title,
-    notebookId: page.section.notebookId,
-    notebookTitle: page.section.notebook.title,
-    updatedAt: page.updatedAt,
+    ...page,
+    sectionTitle: section.title,
+    notebookId: section.notebookId,
+    notebookTitle: section.notebook.title,
   };
 }
 
 // Static paths must be registered before "/:id" or Express treats them as ids.
 
-// Recently edited pages across every notebook the user owns.
-router.get("/recent", async (req: AuthedRequest, res) => {
-  const limit = Math.min(parseInt(String(req.query.limit ?? "8"), 10) || 8, 25);
+/** Recently edited pages across every notebook. */
+router.get("/recent", async (req, res) => {
   const pages = await prisma.page.findMany({
-    where: { deletedAt: null, section: { notebook: { ownerId: req.userId! } } },
+    where: { deletedAt: null, section: liveSection(req.userId) },
     orderBy: { updatedAt: "desc" },
-    take: limit,
+    take: Math.min(Number(req.query.limit) || 8, 25),
     select: {
       id: true,
       title: true,
@@ -132,53 +71,55 @@ router.get("/recent", async (req: AuthedRequest, res) => {
   res.json(pages);
 });
 
-router.get("/trash", async (req: AuthedRequest, res) => {
-  await purgeExpiredPages();
+router.get("/trash", async (req, res) => {
   const pages = await prisma.page.findMany({
-    where: {
-      deletedAt: { not: null },
-      section: { notebook: { ownerId: req.userId! } },
-    },
+    where: { deletedAt: { not: null }, section: liveSection(req.userId) },
     orderBy: { deletedAt: "desc" },
-    select: {
-      id: true,
-      title: true,
-      deletedAt: true,
-      sectionId: true,
-      updatedAt: true,
-      section: {
-        select: {
-          title: true,
-          notebookId: true,
-          notebook: { select: { title: true } },
-        },
-      },
-    },
+    select: trashedSelect,
   });
-  res.json(pages.map(publicTrashedPage));
+  res.json(pages.map(trashedPage));
 });
 
-// Embedded file/image blocks — stored on disk, referenced by URL in page JSON.
-router.post("/:id/uploads", pageUpload.single("file"), async (req: AuthedRequest, res) => {
-  const file = req.file;
-  if (!file) return res.status(400).json({ error: "No file uploaded" });
+// Find or create the note for a day. The client sends its own date, because the
+// day starts at the user's midnight and not the server's.
+router.post("/daily", async (req, res) => {
+  const { date } = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Invalid date") }).parse(req.body);
 
-  const page = await prisma.page.findUnique({
-    where: { id: req.params.id },
-    include: { section: { include: { notebook: true } } },
+  const section = await prisma.$transaction(async (tx) => {
+    // Two quick taps must not create two journals.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${req.userId}))`;
+    const journal =
+      (await tx.notebook.findFirst({ where: { ownerId: req.userId, title: "Journal", deletedAt: null } })) ??
+      (await tx.notebook.create({ data: { title: "Journal", ownerId: req.userId } }));
+    return (
+      (await tx.section.findFirst({ where: { notebookId: journal.id, title: "Daily notes", deletedAt: null } })) ??
+      (await tx.section.create({ data: { title: "Daily notes", notebookId: journal.id } }))
+    );
   });
-  if (!page || page.deletedAt || page.section.notebook.ownerId !== req.userId) {
-    return res.status(404).json({ error: "Not found" });
-  }
 
-  if (page.section.isLocked) {
-    const password = req.header("x-section-password");
-    if (!password || !page.section.salt || !page.section.passwordHash) {
-      return res.status(423).json({ error: "Section is locked" });
+  const inDaily = { sectionId: section.id, title: date };
+  let page = await prisma.page.findFirst({ where: { ...inDaily, deletedAt: null } });
+  let created = false;
+  if (!page) {
+    const sortOrder = await nextPageOrder(section.id);
+    const trashed = await prisma.page.findFirst({ where: { ...inDaily, deletedAt: { not: null } } });
+    if (trashed) {
+      page = await prisma.page.update({ where: { id: trashed.id }, data: { deletedAt: null, sortOrder } });
+    } else {
+      const key = await sectionKey(section, req.header("x-section-password"));
+      page = await prisma.page.create({ data: { ...inDaily, content: sealContent("", key), sortOrder } });
+      created = true;
     }
-    const ok = await bcrypt.compare(password, page.section.passwordHash);
-    if (!ok) return res.status(401).json({ error: "Incorrect section password" });
   }
+  res.json({ id: page.id, title: page.title, sectionId: section.id, notebookId: section.notebookId, created });
+});
+
+// Embedded files: stored on disk, referenced by a signed URL in the page content.
+router.post("/:id/uploads", pageUpload.single("file"), async (req, res) => {
+  const file = req.file;
+  if (!file) throw new HttpError(400, "No file uploaded");
+  const page = await ownedPage(req.params.id as string, req.userId);
+  await sectionKey(page.section, req.header("x-section-password"));
 
   const { uploadId, storageKey } = await writeUpload(page.id, file.buffer);
   const upload = await prisma.pageUpload.create({
@@ -191,331 +132,219 @@ router.post("/:id/uploads", pageUpload.single("file"), async (req: AuthedRequest
       storageKey,
     },
   });
-
-  const token = signUploadToken(upload.id, page.id);
-  const url = `/pages/uploads/${upload.id}?pageId=${page.id}&token=${token}`;
-  res.status(201).json({ url, id: upload.id, filename: upload.filename, mimeType: upload.mimeType, size: upload.size });
-});
-
-// Find-or-create today's daily note.
-// journal day boundary follows the user's timezone, not the server's.
-router.post("/daily", async (req: AuthedRequest, res) => {
-  const parsed = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: "Invalid date" });
-  const { date } = parsed.data;
-
-  let notebook = await prisma.notebook.findFirst({ where: { ownerId: req.userId!, title: "Journal" } });
-  if (!notebook) {
-    notebook = await prisma.notebook.create({ data: { title: "Journal", ownerId: req.userId! } });
-  }
-  let section = await prisma.section.findFirst({ where: { notebookId: notebook.id, title: "Daily notes" } });
-  if (!section) {
-    section = await prisma.section.create({ data: { title: "Daily notes", notebookId: notebook.id } });
-  }
-
-  let page = await prisma.page.findFirst({
-    where: { sectionId: section.id, title: date, deletedAt: null },
+  res.status(201).json({
+    url: `/pages/uploads/${upload.id}?pageId=${page.id}&token=${signUploadToken(upload.id, page.id)}`,
+    id: upload.id,
+    filename: upload.filename,
+    mimeType: upload.mimeType,
+    size: upload.size,
   });
-  let created = false;
-  if (!page) {
-    const trashed = await prisma.page.findFirst({
-      where: { sectionId: section.id, title: date, deletedAt: { not: null } },
-    });
-    const maxOrder = await prisma.page.aggregate({
-      where: { sectionId: section.id, deletedAt: null },
-      _max: { sortOrder: true },
-    });
-    const sortOrder = (maxOrder._max.sortOrder ?? 0) + 1;
-
-    if (trashed) {
-      page = await prisma.page.update({
-        where: { id: trashed.id },
-        data: { deletedAt: null, sortOrder },
-      });
-    } else {
-      if (section.isLocked) return res.status(423).json({ error: "Your daily notes section is locked" });
-      page = await prisma.page.create({
-        data: { title: date, sectionId: section.id, content: sealAtRest(""), sortOrder },
-      });
-      created = true;
-    }
-  }
-  res.json({ id: page.id, title: page.title, sectionId: section.id, notebookId: notebook.id, created });
 });
 
-router.get("/:id", async (req: AuthedRequest, res) => {
-  const page = await prisma.page.findUnique({
-    where: { id: req.params.id },
-    include: { section: { include: { notebook: true } }, tags: true },
+router.get("/:id", async (req, res) => {
+  const page = await ownedPage(req.params.id, req.userId);
+  const password = req.header("x-section-password");
+  const key = await sectionKey(page.section, password);
+  const content = await openContent(page.content, key, page.section, password);
+  res.json(publicPage({ ...page, content }));
+});
+
+router.put("/:id", async (req, res) => {
+  const { content, baseUpdatedAt } = z
+    .object({
+      content: z.string(),
+      /** What the writer last saw. Sent for edits made offline, so they can't bury newer ones. */
+      baseUpdatedAt: z.string().datetime().optional(),
+    })
+    .parse(req.body);
+  const page = await ownedPage(req.params.id, req.userId);
+  const key = await sectionKey(page.section, req.header("x-section-password"));
+  if (baseUpdatedAt && page.updatedAt > new Date(baseUpdatedAt)) {
+    throw new HttpError(409, "This page was changed somewhere else");
+  }
+
+  const pages = await prisma.page.findMany({
+    where: { deletedAt: null, section: liveSection(req.userId) },
+    select: { id: true, title: true, section: { select: { notebookId: true } } },
   });
-  if (!page || page.deletedAt || page.section.notebook.ownerId !== req.userId) return res.status(404).json({ error: "Not found" });
-
-  if (page.section.isLocked) {
-    const password = req.header("x-section-password");
-    if (!password || !page.section.salt || !page.section.passwordHash)
-      return res.status(423).json({ error: "Section is locked" });
-    const ok = await bcrypt.compare(password, page.section.passwordHash);
-    if (!ok) return res.status(401).json({ error: "Incorrect section password" });
-    try {
-      const key = deriveKey(password, page.section.salt);
-      const content = decrypt(page.content, key);
-      return res.json(publicPage({ ...page, content }));
-    } catch {
-      return res.status(401).json({ error: "Incorrect section password" });
-    }
-  }
-
-  res.json(publicPage({ ...page, content: unsealAtRest(page.content) }));
-});
-
-/** Collect target page ids from `[[Title]]` text and /pages/:id hrefs in content. */
-function resolveWikiTargets(
-  content: string,
-  sourcePageId: string,
-  notebookPages: { id: string; title: string }[]
-) {
-  const byTitle = new Set(
-    [...content.matchAll(/\[\[([^[\]]+)\]\]/g)].map((m) => m[1].trim().toLowerCase()).filter(Boolean)
+  const targets = resolveLinks(
+    content,
+    page.id,
+    pages.map((p) => ({ id: p.id, title: p.title, sameNotebook: p.section.notebookId === page.section.notebookId }))
   );
-  const byId = new Set<string>();
-  for (const m of content.matchAll(/\/pages\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi)) {
-    byId.add(m[1].toLowerCase());
-  }
-  return notebookPages
-    .filter(
-      (p) =>
-        p.id !== sourcePageId &&
-        (byId.has(p.id.toLowerCase()) || byTitle.has(p.title.trim().toLowerCase()))
-    )
-    .map((p) => p.id);
-}
 
-function escapeRegExp(s: string) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** Rewrite `[[Old Title]]` → `[[New Title]]` inside stored page content (JSON or plain). */
-function rewriteWikiTitle(content: string, oldTitle: string, newTitle: string) {
-  const re = new RegExp(`\\[\\[${escapeRegExp(oldTitle)}\\]\\]`, "gi");
-  return content.replace(re, `[[${newTitle}]]`);
-}
-
-router.put("/:id", async (req: AuthedRequest, res) => {
-  const { content } = z.object({ content: z.string() }).parse(req.body);
-  const page = await prisma.page.findUnique({
-    where: { id: req.params.id },
-    include: { section: { include: { notebook: true } } },
+  const stored = sealContent(content, key);
+  const updated = await prisma.$transaction(async (tx) => {
+    // Wait for a lock change in progress, then make sure our key still fits.
+    const [section] = await tx.$queryRaw<{ id: string; salt: string | null }[]>`
+      SELECT s."id", s."salt" FROM "Section" s JOIN "Page" p ON p."sectionId" = s."id"
+      WHERE p."id" = ${page.id} FOR SHARE OF s`;
+    if (!section || section.id !== page.sectionId || section.salt !== page.section.salt) {
+      throw new HttpError(423, "Section is locked");
+    }
+    await tx.pageLink.deleteMany({ where: { sourcePageId: page.id } });
+    await tx.pageLink.createMany({ data: targets.map((id) => ({ sourcePageId: page.id, targetPageId: id })) });
+    return tx.page.update({ where: { id: page.id }, data: { content: stored, updatedAt: new Date() } });
   });
-  if (!page || page.deletedAt || page.section.notebook.ownerId !== req.userId) return res.status(404).json({ error: "Not found" });
-
-  let storedContent: string;
-  if (page.section.isLocked) {
-    const password = req.header("x-section-password");
-    if (!password || !page.section.salt || !page.section.passwordHash)
-      return res.status(423).json({ error: "Section is locked" });
-    // Verify before encrypting — a wrong password must never rewrite ciphertext.
-    const ok = await bcrypt.compare(password, page.section.passwordHash);
-    if (!ok) return res.status(401).json({ error: "Incorrect section password" });
-    storedContent = encrypt(content, deriveKey(password, page.section.salt));
-  } else {
-    storedContent = sealAtRest(content);
-  }
-
-  // Parse `[[Page Title]]` (+ clickable /pages/:id hrefs) from plaintext
-  // content, resolve within this notebook, replace outgoing PageLink rows.
-  const notebookPages = await prisma.page.findMany({
-    where: { deletedAt: null, section: { notebookId: page.section.notebookId } },
-    select: { id: true, title: true },
-  });
-  const targetIds = resolveWikiTargets(content, page.id, notebookPages);
-
-  const [, , updated] = await prisma.$transaction([
-    prisma.pageLink.deleteMany({ where: { sourcePageId: page.id } }),
-    prisma.pageLink.createMany({ data: targetIds.map((targetPageId) => ({ sourcePageId: page.id, targetPageId })) }),
-    prisma.page.update({ where: { id: req.params.id }, data: { content: storedContent } }),
-  ]);
-
-  // A REST write with no live collab session (e.g. from the mobile app, which
-  // edits over plain REST) makes the content column the source of truth, so
-  // drop any stale Yjs snapshot — the next web session re-seeds from content.
-  // Web's own autosaves always happen while its collab doc is active, so this
-  // never fires for them.
-  if (!hasActiveDoc(page.id)) {
-    await prisma.pageDocState.deleteMany({ where: { pageId: page.id } });
-  }
-
+  await contentSaved(page.id, content, req.header("x-hollow-collab") === "1");
   res.json(publicPage({ ...updated, content }));
 });
 
-// Backlinks: pages whose outgoing [[links]] target this page.
-router.get("/:id/backlinks", async (req: AuthedRequest, res) => {
-  const page = await prisma.page.findUnique({
-    where: { id: req.params.id },
-    include: { section: { include: { notebook: true } } },
-  });
-  if (!page || page.deletedAt || page.section.notebook.ownerId !== req.userId) return res.status(404).json({ error: "Not found" });
+/** Pages that link here. */
+router.get("/:id/backlinks", async (req, res) => {
+  const page = await ownedPage(req.params.id, req.userId);
   const links = await prisma.pageLink.findMany({
-    where: { targetPageId: page.id, sourcePage: { deletedAt: null } },
-    include: { sourcePage: { select: { id: true, title: true, sectionId: true, updatedAt: true } } },
-  });
-  res.json(links.map((l) => l.sourcePage));
-});
-
-// Outgoing wiki-links from this page (what it points to).
-router.get("/:id/outlinks", async (req: AuthedRequest, res) => {
-  const page = await prisma.page.findUnique({
-    where: { id: req.params.id },
-    include: { section: { include: { notebook: true } } },
-  });
-  if (!page || page.deletedAt || page.section.notebook.ownerId !== req.userId) return res.status(404).json({ error: "Not found" });
-  const links = await prisma.pageLink.findMany({
-    where: { sourcePageId: page.id, targetPage: { deletedAt: null } },
-    include: { targetPage: { select: { id: true, title: true, sectionId: true, updatedAt: true } } },
-  });
-  res.json(links.map((l) => l.targetPage));
-});
-
-router.patch("/:id", async (req: AuthedRequest, res) => {
-  const parsed = z
-    .object({
-      title: z.string().min(1).optional(),
-      sectionId: z.string().uuid().optional(),
-    })
-    .safeParse(req.body);
-  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
-  if (!parsed.data.title && !parsed.data.sectionId) {
-    return res.status(400).json({ error: "Nothing to update" });
-  }
-
-  const page = await prisma.page.findUnique({
-    where: { id: req.params.id },
-    include: { section: { include: { notebook: true } } },
-  });
-  if (!page || page.deletedAt || page.section.notebook.ownerId !== req.userId) {
-    return res.status(404).json({ error: "Not found" });
-  }
-
-  let targetSectionId = page.sectionId;
-  if (parsed.data.sectionId && parsed.data.sectionId !== page.sectionId) {
-    const target = await prisma.section.findUnique({
-      where: { id: parsed.data.sectionId },
-      include: { notebook: true },
-    });
-    if (!target || target.notebookId !== page.section.notebookId) {
-      return res.status(400).json({ error: "Invalid section" });
-    }
-    if (target.isLocked && !page.section.isLocked) {
-      return res.status(400).json({ error: "Cannot move an unlocked page into a locked section" });
-    }
-    if (!target.isLocked && page.section.isLocked) {
-      return res.status(400).json({ error: "Cannot move a locked page into an unlocked section" });
-    }
-    targetSectionId = target.id;
-  }
-
-  const oldTitle = page.title;
-  const newTitle = parsed.data.title?.trim() ?? page.title;
-
-  const maxOrder =
-    targetSectionId !== page.sectionId
-      ? await prisma.page.aggregate({
-          where: { sectionId: targetSectionId, deletedAt: null },
-          _max: { sortOrder: true },
-        })
-      : null;
-
-  const updated = await prisma.page.update({
-    where: { id: page.id },
-    data: {
-      ...(parsed.data.title ? { title: newTitle } : {}),
-      ...(parsed.data.sectionId
-        ? { sectionId: targetSectionId, sortOrder: (maxOrder?._max.sortOrder ?? 0) + 1 }
-        : {}),
-    },
-    select: { id: true, title: true, sectionId: true, updatedAt: true },
-  });
-
-  // Keep [[links]] resolving after rename: rewrite wiki titles in other pages'
-  // plaintext (or server-sealed) content. Locked pages stay password-encrypted —
-  // PageLink rows already use ids so edges survive.
-  if (parsed.data.title && oldTitle !== newTitle) {
-    const siblings = await prisma.page.findMany({
-      where: {
-        id: { not: page.id },
-        deletedAt: null,
-        section: { notebookId: page.section.notebookId, isLocked: false },
+    where: { targetPageId: page.id, sourcePage: { deletedAt: null, section: liveSection(req.userId) } },
+    distinct: ["sourcePageId"],
+    select: {
+      sourcePage: {
+        select: { id: true, title: true, sectionId: true, updatedAt: true, section: { select: { notebookId: true } } },
       },
-      select: { id: true, content: true },
+    },
+  });
+  res.json(links.map(({ sourcePage: { section, ...p } }) => ({ ...p, notebookId: section.notebookId })));
+});
+
+/** Pages this one links to. */
+router.get("/:id/outlinks", async (req, res) => {
+  const page = await ownedPage(req.params.id, req.userId);
+  const links = await prisma.pageLink.findMany({
+    where: { sourcePageId: page.id, targetPage: { deletedAt: null, section: liveSection(req.userId) } },
+    distinct: ["targetPageId"],
+    select: {
+      targetPage: {
+        select: { id: true, title: true, sectionId: true, updatedAt: true, section: { select: { notebookId: true } } },
+      },
+    },
+  });
+  res.json(links.map(({ targetPage: { section, ...p } }) => ({ ...p, notebookId: section.notebookId })));
+});
+
+/** Rename a page, move it to another section, or both. */
+router.patch("/:id", async (req, res) => {
+  const input = z
+    .object({ title: title.optional(), sectionId: z.string().uuid().optional() })
+    .refine((d) => d.title !== undefined || d.sectionId !== undefined, "Nothing to update")
+    .parse(req.body);
+  const page = await ownedPage(req.params.id, req.userId);
+  const renamed = input.title !== undefined && input.title !== page.title;
+
+  if (input.sectionId && input.sectionId !== page.sectionId) {
+    const target = await prisma.section.findFirst({
+      where: { id: input.sectionId, ...liveSection(req.userId) },
     });
-    for (const sib of siblings) {
-      if (!sib.content) continue;
-      // Skip sealed rows that clearly aren't wiki text without decrypting everything —
-      // always unseal when prefixed; for legacy plaintext require [[.
-      if (!isSealedAtRest(sib.content) && !/\[\[/.test(sib.content)) continue;
-      const plain = unsealAtRest(sib.content);
-      if (!/\[\[/.test(plain)) continue;
-      const next = rewriteWikiTitle(plain, oldTitle, newTitle);
-      if (next !== plain) {
-        await prisma.page.update({ where: { id: sib.id }, data: { content: sealAtRest(next) } });
-      }
+    if (!target) throw new HttpError(400, "Invalid section");
+    const move = { sectionId: target.id, sortOrder: await nextPageOrder(target.id) };
+
+    if (!page.section.isLocked && !target.isLocked) {
+      await prisma.page.update({ where: { id: page.id }, data: move });
+    } else {
+      // Every locked section has its own key, so the content is re-encrypted on the way.
+      const from = req.header("x-section-password");
+      const fromKey = await sectionKey(page.section, from);
+      const toKey = await sectionKey(target, req.header("x-target-section-password") ?? from).catch((err) => {
+        if (err instanceof HttpError && err.status === 423) {
+          throw new HttpError(423, "The section you're moving to is locked");
+        }
+        throw err;
+      });
+      await withDocsClosed([page.id], "moved", async () => {
+        const fresh = await prisma.page.findUniqueOrThrow({ where: { id: page.id }, include: { docState: true } });
+        const content = await openContent(fresh.content, fromKey, page.section, from);
+        const state = fresh.docState
+          ? await openContent(fresh.docState.state, fromKey, page.section, from).catch(() => null)
+          : null;
+        await prisma.$transaction([
+          prisma.page.update({
+            where: { id: page.id },
+            data: { ...move, content: sealContent(content, toKey) },
+          }),
+          state === null
+            ? prisma.pageDocState.deleteMany({ where: { pageId: page.id } })
+            : prisma.pageDocState.update({ where: { pageId: page.id }, data: { state: sealContent(state, toKey) } }),
+        ]);
+      });
     }
   }
 
-  res.json(updated);
+  if (renamed) {
+    await prisma.page.update({ where: { id: page.id }, data: { title: input.title, updatedAt: new Date() } });
+    await renameLinks(page.id, page.section.notebookId, page.title, input.title!);
+  }
+
+  const updated = await prisma.page.findUniqueOrThrow({
+    where: { id: page.id },
+    select: { id: true, title: true, sectionId: true, updatedAt: true, section: { select: { notebookId: true } } },
+  });
+  const { section, ...rest } = updated;
+  res.json({ ...rest, notebookId: section.notebookId });
 });
 
-router.delete("/:id", async (req: AuthedRequest, res) => {
-  const page = await prisma.page.findUnique({
-    where: { id: req.params.id },
-    include: { section: { include: { notebook: true } } },
+/**
+ * Keep `[[links]]` in other pages readable after a rename. Locked pages can't be
+ * rewritten without their password; their links keep working because they carry the page id.
+ */
+async function renameLinks(pageId: string, notebookId: string, from: string, to: string) {
+  const siblings = await prisma.page.findMany({
+    where: { id: { not: pageId }, section: { notebookId, isLocked: false } },
+    select: { id: true, content: true },
   });
-  if (!page || page.section.notebook.ownerId !== req.userId) return res.status(404).json({ error: "Not found" });
-  const permanent = req.query.permanent === "true";
-  if (permanent || page.deletedAt) {
-    await hardDeletePage(page.id);
-  } else {
-    await prisma.page.update({
-      where: { id: page.id },
-      data: { deletedAt: new Date() },
-    });
+  for (const sibling of siblings) {
+    const plain = unsealAtRest(sibling.content);
+    if (!plain.includes("[[")) continue;
+    const next = renameInContent(plain, from, to);
+    if (next === plain) continue;
+    await prisma.page.update({ where: { id: sibling.id }, data: { content: sealAtRest(next) } });
+    await renameLinksInDoc(sibling.id, from, to);
+  }
+}
+
+/** Moves to the recycle bin. Only ?permanent=true deletes for good, so a repeated request can't. */
+router.delete("/:id", async (req, res) => {
+  const page = await prisma.page.findFirst({
+    where: { id: req.params.id, section: { notebook: { ownerId: req.userId } } },
+  });
+  if (!page) throw notFound();
+  if (req.query.permanent === "true") {
+    await destroy({ id: page.id }, () => prisma.page.delete({ where: { id: page.id } }));
+  } else if (!page.deletedAt) {
+    await withDocsClosed([page.id], "deleted", () =>
+      prisma.page.update({ where: { id: page.id }, data: { deletedAt: new Date() } })
+    );
   }
   res.status(204).end();
 });
 
-router.post("/:id/restore", async (req: AuthedRequest, res) => {
-  const page = await prisma.page.findUnique({
-    where: { id: req.params.id },
-    include: { section: { include: { notebook: true } } },
+router.post("/:id/restore", async (req, res) => {
+  const page = await prisma.page.findFirst({
+    where: { id: req.params.id, deletedAt: { not: null }, section: liveSection(req.userId) },
   });
-  if (!page || page.section.notebook.ownerId !== req.userId || !page.deletedAt) {
-    return res.status(404).json({ error: "Not found" });
-  }
-
-  const maxOrder = await prisma.page.aggregate({
-    where: { sectionId: page.sectionId, deletedAt: null },
-    _max: { sortOrder: true },
-  });
-  const sortOrder = (maxOrder._max.sortOrder ?? 0) + 1;
-
+  if (!page) throw notFound();
   const restored = await prisma.page.update({
     where: { id: page.id },
-    data: { deletedAt: null, sortOrder },
-    select: {
-      id: true,
-      title: true,
-      deletedAt: true,
-      sectionId: true,
-      updatedAt: true,
-      section: {
-        select: {
-          title: true,
-          notebookId: true,
-          notebook: { select: { title: true } },
-        },
-      },
-    },
+    data: { deletedAt: null, sortOrder: await nextPageOrder(page.sectionId) },
+    select: trashedSelect,
   });
-  res.json(publicTrashedPage(restored));
+  res.json(trashedPage(restored));
+});
+
+const tagName = z.object({ name: z.string().trim().min(1, "Type a tag name").max(50, "That tag is too long") });
+
+router.post("/:id/tags", async (req, res) => {
+  const { name } = tagName.parse(req.body);
+  const page = await ownedPage(req.params.id, req.userId);
+  const connect = { pages: { connect: { id: page.id } } };
+  const tag = await prisma.tag.upsert({ where: { name }, create: { name, ...connect }, update: connect });
+  res.status(201).json(tag);
+});
+
+router.delete("/:id/tags/:tagId", async (req, res) => {
+  const page = await ownedPage(req.params.id, req.userId);
+  await prisma.page.update({
+    where: { id: page.id },
+    data: { tags: { disconnect: { id: req.params.tagId } } },
+  });
+  res.status(204).end();
 });
 
 export default router;

@@ -6,6 +6,6 @@
  * - versionCode → Android integer; must increase every Play upload.
  */
 module.exports = {
-  version: "1.5.1",
-  versionCode: 78,
+  version: "2.0.0",
+  versionCode: 79,
 };

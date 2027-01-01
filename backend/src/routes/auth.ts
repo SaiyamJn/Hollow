@@ -1,424 +1,227 @@
-import { Router } from "express";
+import { Router, type Request } from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
-import { requireAuth, AuthedRequest } from "../middleware/auth";
+import { HttpError, notFound } from "../lib/http";
+import { destroy } from "../lib/trash";
+import { requireAuth } from "../middleware/auth";
+import { credentialLimit, signInLimit } from "../middleware/rateLimit";
+import { emitToUser, endLiveSessions } from "../sockets/collab";
 
 const router = Router();
 
-const USERNAME_RE = /^[a-zA-Z0-9_]{3,32}$/;
 const SESSION_TTL = "3650d";
+const MAX_PREFERENCES = 32_000;
+/** Hash of a random string, compared when the account doesn't exist so both cases take equally long. */
+const NOBODY = "$2a$12$YkivF4Y6PMxqwrd28/cdEO1hW3Hygw20XRdarJw3B/YuMhS9CyPKm";
 
-const registerSchema = z.object({
-  email: z.string().email(),
-  username: z
-    .string()
-    .min(3, "Username must be at least 3 characters")
-    .max(32, "Username must be at most 32 characters")
-    .regex(USERNAME_RE, "Username may only contain letters, numbers, and underscores"),
-  password: z.string().min(8, "Password must be at least 8 characters"),
-  name: z.string().min(1),
+export const registrationOpen = () => process.env.ALLOW_REGISTRATION?.trim().toLowerCase() !== "false";
+
+const username = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3, "Username must be at least 3 characters")
+  .max(32, "Username must be at most 32 characters")
+  .regex(/^[a-z0-9_]+$/, "Username may only contain letters, numbers, and underscores");
+const email = z.string().trim().toLowerCase().email("Enter a valid email address").max(254);
+const name = z.string().trim().min(1, "Display name is required").max(80, "That name is too long");
+export const newPassword = z.string().min(8, "Password must be at least 8 characters").max(200, "That password is too long");
+
+const device = {
   deviceName: z.string().max(120).optional(),
   platform: z.string().max(40).optional(),
   client: z.string().max(40).optional(),
-});
+  deviceId: z.string().max(64).optional(),
+};
 
-// Accept `login` (preferred) or legacy `email` field — either email or username.
+const registerSchema = z.object({ email, username, password: newPassword, name, ...device });
+
+// `login` is an email or a username. Older clients send it as `email`.
 const loginSchema = z
-  .object({
-    password: z.string().min(1),
-    login: z.string().min(1).optional(),
-    email: z.string().min(1).optional(),
-    deviceName: z.string().max(120).optional(),
-    platform: z.string().max(40).optional(),
-    client: z.string().max(40).optional(),
-  })
-  .refine((d) => Boolean(d.login?.trim() || d.email?.trim()), {
-    message: "Email or username is required",
-  });
-
-function publicUser(user: { id: string; email: string; username: string; name: string; preferences?: string | null }) {
-  let prefs = {};
-  try {
-    if (user.preferences) prefs = JSON.parse(user.preferences);
-  } catch {}
-  return { id: user.id, email: user.email, username: user.username, name: user.name, preferences: prefs };
-}
-
-function normalizeUsername(raw: string) {
-  return raw.trim().toLowerCase();
-}
-
-function clientIp(req: { headers: Record<string, unknown>; socket?: { remoteAddress?: string } }) {
-  const forwarded = req.headers["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.trim()) {
-    return forwarded.split(",")[0]?.trim().slice(0, 64) || null;
-  }
-  return req.socket?.remoteAddress?.slice(0, 64) ?? null;
-}
-
-function deviceMeta(body: { deviceName?: string; platform?: string; client?: string }, req: AuthedRequest) {
-  const platform = (body.platform ?? "unknown").trim().slice(0, 40) || "unknown";
-  const client = (body.client ?? "unknown").trim().slice(0, 40) || "unknown";
-  const fallback =
-    client === "hollow-web" ? "Hollow Web" : client === "hollow-mobile" ? "Hollow Mobile" : "Hollow";
-  const deviceName = (body.deviceName ?? fallback).trim().slice(0, 120) || fallback;
-  return { deviceName, platform, client, ip: clientIp(req) };
-}
-
-async function issueSession(
-  userId: string,
-  meta: { deviceName: string; platform: string; client: string; ip: string | null }
-) {
-  // If this device / client already has active sessions, mark them revoked so the Devices
-  // screen does not show multiple duplicate entries for the same device.
-  if (meta.client && meta.deviceName) {
-    try {
-      await prisma.authSession.updateMany({
-        where: {
-          userId,
-          client: meta.client,
-          deviceName: meta.deviceName,
-          revokedAt: null,
-        },
-        data: { revokedAt: new Date() },
-      });
-    } catch {
-      // non-fatal
-    }
-  }
-
-  const session = await prisma.authSession.create({
-    data: {
-      userId,
-      deviceName: meta.deviceName,
-      platform: meta.platform,
-      client: meta.client,
-      ip: meta.ip,
-    },
-  });
-  const token = jwt.sign({ userId, sid: session.id }, process.env.JWT_SECRET!, {
-    expiresIn: SESSION_TTL,
-  });
-  return { token, sessionId: session.id };
-}
-
-function publicSession(
-  s: {
-    id: string;
-    deviceName: string;
-    platform: string;
-    client: string;
-    createdAt: Date;
-    lastSeenAt: Date;
-  },
-  currentId?: string
-) {
-  return {
-    id: s.id,
-    deviceName: s.deviceName,
-    platform: s.platform,
-    client: s.client,
-    createdAt: s.createdAt.toISOString(),
-    lastSeenAt: s.lastSeenAt.toISOString(),
-    current: currentId ? s.id === currentId : false,
-  };
-}
+  .object({ password: z.string().min(1, "Enter your password"), login: z.string().optional(), email: z.string().optional(), ...device })
+  .transform(({ login, email, ...rest }) => ({ ...rest, login: (login || email || "").trim().toLowerCase() }))
+  .refine((d) => d.login, "Email or username is required");
 
 const accountSchema = z
   .object({
-    currentPassword: z.string().min(1, "Current password is required").optional(),
-    name: z.string().min(1, "Display name is required").max(80).optional(),
-    username: z
-      .string()
-      .min(3, "Username must be at least 3 characters")
-      .max(32, "Username must be at most 32 characters")
-      .regex(USERNAME_RE, "Username may only contain letters, numbers, and underscores")
-      .optional(),
-    email: z.string().email().optional(),
-    newPassword: z.string().min(8, "Password must be at least 8 characters").optional(),
+    currentPassword: z.string().optional(),
+    name: name.optional(),
+    username: username.optional(),
+    email: email.optional(),
+    newPassword: newPassword.optional(),
   })
-  .refine((d) => d.name !== undefined || d.username !== undefined || d.email !== undefined || d.newPassword !== undefined, {
-    message: "Nothing to update",
-  })
-  .refine((d) => !d.newPassword || Boolean(d.currentPassword), {
-    message: "Current password is required",
-    path: ["currentPassword"],
-  });
+  .refine((d) => !d.newPassword || d.currentPassword, "Current password is required");
 
-async function revokeOtherSessions(userId: string, currentSessionId: string) {
-  const result = await prisma.authSession.updateMany({
-    where: {
-      userId,
-      revokedAt: null,
-      NOT: { id: currentSessionId },
-    },
-    data: { revokedAt: new Date() },
-  });
-  return result.count;
+function readPreferences(raw: string | null | undefined): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(raw || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
-router.post("/register", async (req, res) => {
-  try {
-    const parsed = registerSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
-    const email = parsed.data.email.trim().toLowerCase();
-    const username = normalizeUsername(parsed.data.username);
-    const { password, name } = parsed.data;
+function publicUser(user: { id: string; email: string; username: string; name: string; preferences: string | null }) {
+  const { id, email, username, name } = user;
+  return { id, email, username, name, preferences: readPreferences(user.preferences) };
+}
 
-    const [byEmail, byUsername] = await Promise.all([
-      prisma.user.findUnique({ where: { email } }),
-      prisma.user.findUnique({ where: { username } }),
-    ]);
-    if (byEmail) return res.status(409).json({ error: "Email already registered" });
-    if (byUsername) return res.status(409).json({ error: "Username already taken" });
-
-    const passwordHash = await bcrypt.hash(password, 12);
-    const user = await prisma.user.create({
-      data: { email, username, passwordHash, name: name.trim() },
-    });
-    const { token } = await issueSession(user.id, deviceMeta(parsed.data, req));
-    res.status(201).json({ token, user: publicUser(user) });
-  } catch (err: any) {
-    console.error("Register failed:", err);
-    if (err?.code === "P2022" || err?.code === "P2021") {
-      return res.status(503).json({
-        error: "Database is missing a recent migration. Run: npx prisma migrate deploy",
-      });
-    }
-    res.status(500).json({ error: "Couldn't create account" });
+/** Turn a lost race on a unique column into the same message the check gives. */
+function rethrowTaken(err: any): never {
+  if (err?.code === "P2002") {
+    const column = String(err.meta?.target ?? "");
+    throw new HttpError(409, column.includes("email") ? "Email already registered" : "Username already taken");
   }
-});
+  throw err;
+}
 
-router.post("/login", async (req, res) => {
-  try {
-    const parsed = loginSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
-    const identifier = (parsed.data.login ?? parsed.data.email)!.trim();
-    const { password } = parsed.data;
+export async function endSessions(where: { userId: string; id?: string | { not: string }; deviceId?: string }) {
+  const ending = await prisma.authSession.findMany({ where: { ...where, revokedAt: null }, select: { id: true } });
+  const ids = ending.map((s) => s.id);
+  await prisma.authSession.updateMany({ where: { id: { in: ids } }, data: { revokedAt: new Date() } });
+  endLiveSessions(ids);
+  return ids.length;
+}
 
-    const user = identifier.includes("@")
-      ? await prisma.user.findUnique({ where: { email: identifier.toLowerCase() } })
-      : await prisma.user.findUnique({ where: { username: normalizeUsername(identifier) } });
+type DeviceInfo = { deviceName?: string; platform?: string; client?: string; deviceId?: string };
 
-    if (!user) return res.status(401).json({ error: "Invalid email/username or password" });
-
-    const ok = await bcrypt.compare(password, user.passwordHash);
-    if (!ok) return res.status(401).json({ error: "Invalid email/username or password" });
-
-    const { token } = await issueSession(user.id, deviceMeta(parsed.data, req));
-    res.json({ token, user: publicUser(user) });
-  } catch (err: any) {
-    console.error("Login failed:", err);
-    if (err?.code === "P2022" || err?.code === "P2021") {
-      return res.status(503).json({
-        error: "Database is missing a recent migration. Run: npx prisma migrate deploy",
-      });
-    }
-    res.status(500).json({ error: "Couldn't sign in" });
-  }
-});
-
-/** Cheap session check for clients — avoids loading the full notebooks tree. */
-router.get("/me", requireAuth, async (req: AuthedRequest, res) => {
-  const user = await prisma.user.findUnique({
-    where: { id: req.userId! },
-    select: { id: true, email: true, username: true, name: true, preferences: true },
+async function issueSession(userId: string, info: DeviceInfo, req: Request) {
+  // Signing in again on the same device replaces its old entry in the list.
+  if (info.deviceId) await endSessions({ userId, deviceId: info.deviceId });
+  const client = info.client?.trim() || "unknown";
+  const fallback = client === "hollow-web" ? "Hollow Web" : client === "hollow-mobile" ? "Hollow Mobile" : "Hollow";
+  const session = await prisma.authSession.create({
+    data: {
+      userId,
+      client,
+      deviceName: info.deviceName?.trim() || fallback,
+      platform: info.platform?.trim() || "unknown",
+      deviceId: info.deviceId || null,
+      ip: req.ip ?? null,
+    },
   });
-  if (!user) return res.status(401).json({ error: "Invalid or expired token" });
+  return jwt.sign({ userId, sid: session.id }, process.env.JWT_SECRET!, { expiresIn: SESSION_TTL });
+}
+
+router.post("/register", credentialLimit, async (req, res) => {
+  if (!registrationOpen()) throw new HttpError(403, "This server isn't accepting new accounts");
+  const input = registerSchema.parse(req.body);
+  const [byEmail, byUsername] = await Promise.all([
+    prisma.user.findUnique({ where: { email: input.email }, select: { id: true } }),
+    prisma.user.findUnique({ where: { username: input.username }, select: { id: true } }),
+  ]);
+  if (byEmail) throw new HttpError(409, "Email already registered");
+  if (byUsername) throw new HttpError(409, "Username already taken");
+
+  const user = await prisma.user
+    .create({
+      data: {
+        email: input.email,
+        username: input.username,
+        name: input.name,
+        passwordHash: await bcrypt.hash(input.password, 12),
+      },
+    })
+    .catch(rethrowTaken);
+  res.status(201).json({ token: await issueSession(user.id, input, req), user: publicUser(user) });
+});
+
+router.post("/login", credentialLimit, signInLimit, async (req, res) => {
+  const input = loginSchema.parse(req.body);
+  const user = await prisma.user.findUnique({
+    where: input.login.includes("@") ? { email: input.login } : { username: input.login },
+  });
+  const ok = await bcrypt.compare(input.password, user?.passwordHash ?? NOBODY);
+  if (!user || !ok) throw new HttpError(401, "Invalid email/username or password");
+  res.json({ token: await issueSession(user.id, input, req), user: publicUser(user) });
+});
+
+router.use(requireAuth);
+
+/** Cheap session check for clients. */
+router.get("/me", async (req, res) => {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: req.userId } });
   res.json({ user: publicUser(user) });
 });
 
-router.get("/preferences", requireAuth, async (req: AuthedRequest, res) => {
-  const user = await prisma.user.findUnique({
-    where: { id: req.userId! },
-    select: { preferences: true },
-  });
-  let parsed = {};
-  try {
-    if (user?.preferences) parsed = JSON.parse(user.preferences);
-  } catch {}
-  res.json({ preferences: parsed });
+router.get("/preferences", async (req, res) => {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: req.userId }, select: { preferences: true } });
+  res.json({ preferences: readPreferences(user.preferences) });
 });
 
-router.put("/preferences", requireAuth, async (req: AuthedRequest, res) => {
-  const incoming = req.body?.preferences;
-  if (!incoming || typeof incoming !== "object") {
-    return res.status(400).json({ error: "Invalid preferences object" });
-  }
-  const user = await prisma.user.findUnique({
-    where: { id: req.userId! },
-    select: { preferences: true },
-  });
-  let current = {};
-  try {
-    if (user?.preferences) current = JSON.parse(user.preferences);
-  } catch {}
-  const merged = { ...current, ...incoming };
-  await prisma.user.update({
-    where: { id: req.userId! },
-    data: { preferences: JSON.stringify(merged) },
-  });
-  res.json({ ok: true, preferences: merged });
+/** Merges into the stored preferences. */
+router.put("/preferences", async (req, res) => {
+  const input = z.object({ preferences: z.record(z.unknown()) }, { message: "Invalid preferences object" }).parse(req.body);
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: req.userId }, select: { preferences: true } });
+  const preferences = { ...readPreferences(user.preferences), ...input.preferences };
+  const stored = JSON.stringify(preferences);
+  if (stored.length > MAX_PREFERENCES) throw new HttpError(413, "Too many preferences");
+  await prisma.user.update({ where: { id: req.userId }, data: { preferences: stored } });
+  emitToUser(req.userId, "preferences:changed");
+  res.json({ ok: true, preferences });
 });
 
-/** Active devices / sessions for this account. */
-router.get("/sessions", requireAuth, async (req: AuthedRequest, res) => {
+/** Devices signed in to this account. */
+router.get("/sessions", async (req, res) => {
   const sessions = await prisma.authSession.findMany({
-    where: { userId: req.userId!, revokedAt: null },
+    where: { userId: req.userId, revokedAt: null },
     orderBy: { lastSeenAt: "desc" },
-    select: {
-      id: true,
-      deviceName: true,
-      platform: true,
-      client: true,
-      createdAt: true,
-      lastSeenAt: true,
-    },
+    select: { id: true, deviceName: true, platform: true, client: true, createdAt: true, lastSeenAt: true },
   });
-
-  // Deduplicate any historical duplicate rows for the same device & client
-  const seen = new Set<string>();
-  const uniqueSessions: typeof sessions = [];
-  const staleIds: string[] = [];
-
-  for (const s of sessions) {
-    const key = `${s.client}::${s.deviceName}`;
-    if (s.id === req.sessionId) {
-      uniqueSessions.push(s);
-      seen.add(key);
-    } else if (!seen.has(key)) {
-      uniqueSessions.push(s);
-      seen.add(key);
-    } else {
-      staleIds.push(s.id);
-    }
-  }
-
-  if (staleIds.length > 0) {
-    void prisma.authSession
-      .updateMany({
-        where: { id: { in: staleIds } },
-        data: { revokedAt: new Date() },
-      })
-      .catch(() => undefined);
-  }
-
-  res.json({ sessions: uniqueSessions.map((s) => publicSession(s, req.sessionId)) });
+  res.json({ sessions: sessions.map((s) => ({ ...s, current: s.id === req.sessionId })) });
 });
 
-/** Revoke one session (remote sign-out). */
-router.delete("/sessions/:id", requireAuth, async (req: AuthedRequest, res) => {
-  const id = String(req.params.id || "");
-  const session = await prisma.authSession.findFirst({
-    where: { id, userId: req.userId! },
-  });
-  if (!session) return res.status(404).json({ error: "Session not found" });
-  if (!session.revokedAt) {
-    await prisma.authSession.update({
-      where: { id: session.id },
-      data: { revokedAt: new Date() },
-    });
-  }
+router.delete("/sessions/:id", async (req, res) => {
+  const session = await prisma.authSession.findFirst({ where: { id: req.params.id, userId: req.userId } });
+  if (!session) throw notFound("Session not found");
+  await endSessions({ userId: req.userId, id: session.id });
   res.json({ ok: true, current: session.id === req.sessionId });
 });
 
-/** Sign out every other device; keep this one. */
-router.post("/sessions/revoke-others", requireAuth, async (req: AuthedRequest, res) => {
-  const revoked = await revokeOtherSessions(req.userId!, req.sessionId!);
-  res.json({ ok: true, revoked });
+router.post("/sessions/revoke-others", async (req, res) => {
+  res.json({ ok: true, revoked: await endSessions({ userId: req.userId, id: { not: req.sessionId } }) });
 });
 
-/**
- * Update name / username / email / password while signed in.
- * Changing the password requires the current one. Any successful change
- * signs out other devices.
- */
-router.patch("/account", requireAuth, async (req: AuthedRequest, res) => {
-  try {
-    const parsed = accountSchema.safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+/** Change name, username, email or password. A new password signs out every other device. */
+router.patch("/account", credentialLimit, async (req, res) => {
+  const input = accountSchema.parse(req.body);
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: req.userId } });
 
-    const user = await prisma.user.findUnique({ where: { id: req.userId! } });
-    if (!user) return res.status(401).json({ error: "Invalid or expired token" });
-
-    if (parsed.data.newPassword !== undefined) {
-      const ok = await bcrypt.compare(parsed.data.currentPassword!, user.passwordHash);
-      if (!ok) return res.status(401).json({ error: "Current password is incorrect" });
+  const data: { name?: string; username?: string; email?: string; passwordHash?: string } = {};
+  if (input.name && input.name !== user.name) data.name = input.name;
+  if (input.username && input.username !== user.username) data.username = input.username;
+  if (input.email && input.email !== user.email) data.email = input.email;
+  if (input.newPassword) {
+    if (!(await bcrypt.compare(input.currentPassword!, user.passwordHash))) {
+      throw new HttpError(401, "Current password is incorrect");
     }
-
-    const data: { name?: string; username?: string; email?: string; passwordHash?: string } = {};
-
-    if (parsed.data.name !== undefined) {
-      const name = parsed.data.name.trim();
-      if (!name) return res.status(400).json({ error: "Display name is required" });
-      if (name !== user.name) data.name = name;
-    }
-
-    if (parsed.data.username !== undefined) {
-      const username = normalizeUsername(parsed.data.username);
-      if (username !== user.username) {
-        const taken = await prisma.user.findUnique({ where: { username }, select: { id: true } });
-        if (taken && taken.id !== user.id) return res.status(409).json({ error: "Username already taken" });
-        data.username = username;
-      }
-    }
-
-    if (parsed.data.email !== undefined) {
-      const email = parsed.data.email.trim().toLowerCase();
-      if (email !== user.email) {
-        const taken = await prisma.user.findUnique({ where: { email }, select: { id: true } });
-        if (taken && taken.id !== user.id) return res.status(409).json({ error: "Email already registered" });
-        data.email = email;
-      }
-    }
-
-    if (parsed.data.newPassword !== undefined) {
-      const same = await bcrypt.compare(parsed.data.newPassword, user.passwordHash);
-      if (same) return res.status(400).json({ error: "New password must be different" });
-      data.passwordHash = await bcrypt.hash(parsed.data.newPassword, 12);
-    }
-
-    if (Object.keys(data).length === 0) {
-      return res.status(400).json({ error: "Nothing to update" });
-    }
-
-    const [updated, revokeResult] = await prisma.$transaction([
-      prisma.user.update({
-        where: { id: user.id },
-        data,
-      }),
-      prisma.authSession.updateMany({
-        where: {
-          userId: user.id,
-          revokedAt: null,
-          NOT: { id: req.sessionId! },
-        },
-        data: { revokedAt: new Date() },
-      }),
-    ]);
-    res.json({ user: publicUser(updated), revoked: revokeResult.count });
-  } catch (err: any) {
-    console.error("Account update failed:", err);
-    if (err?.code === "P2002") {
-      const target = Array.isArray(err?.meta?.target) ? err.meta.target.join(",") : String(err?.meta?.target ?? "");
-      if (target.includes("email")) return res.status(409).json({ error: "Email already registered" });
-      if (target.includes("username")) return res.status(409).json({ error: "Username already taken" });
-      return res.status(409).json({ error: "Already in use" });
-    }
-    res.status(500).json({ error: "Couldn't update account" });
+    if (input.newPassword === input.currentPassword) throw new HttpError(400, "New password must be different");
+    data.passwordHash = await bcrypt.hash(input.newPassword, 12);
   }
+  if (Object.keys(data).length === 0) throw new HttpError(400, "Nothing to update");
+
+  const updated = await prisma.user.update({ where: { id: user.id }, data }).catch(rethrowTaken);
+  const revoked = data.passwordHash ? await endSessions({ userId: user.id, id: { not: req.sessionId } }) : 0;
+  res.json({ user: publicUser(updated), revoked });
 });
 
-/** End the current session (server-side logout). */
-router.post("/logout", requireAuth, async (req: AuthedRequest, res) => {
-  if (req.sessionId) {
-    await prisma.authSession.updateMany({
-      where: { id: req.sessionId, userId: req.userId!, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-  }
+/** Permanently delete this account and everything in it. */
+router.post("/account/delete", credentialLimit, async (req, res) => {
+  const { password } = z.object({ password: z.string().min(1, "Enter your password") }).parse(req.body);
+  const user = await prisma.user.findUniqueOrThrow({
+    where: { id: req.userId },
+    include: { authSessions: { select: { id: true } } },
+  });
+  if (!(await bcrypt.compare(password, user.passwordHash))) throw new HttpError(401, "Incorrect password");
+  await destroy({ section: { notebook: { ownerId: user.id } } }, () => prisma.user.delete({ where: { id: user.id } }));
+  res.status(204).end();
+  endLiveSessions(user.authSessions.map((s) => s.id));
+});
+
+router.post("/logout", async (req, res) => {
+  await endSessions({ userId: req.userId, id: req.sessionId });
   res.json({ ok: true });
 });
 
