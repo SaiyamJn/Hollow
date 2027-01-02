@@ -78,7 +78,7 @@ export function createSaver({
         onState({ kind: "saved" });
       }
       if (links !== (links = linksIn(content))) {
-        for (const key of ["outlinks", "backlinks", "graph"]) void queryClient.invalidateQueries({ queryKey: [key] });
+        for (const key of ["outlinks", "backlinks"]) void queryClient.invalidateQueries({ queryKey: [key] });
       }
     } catch (err) {
       const status = err instanceof ApiError ? err.status : 0;

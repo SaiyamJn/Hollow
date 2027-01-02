@@ -6,7 +6,6 @@ const PATTERNS = {
   home: /^\/$/,
   notebooks: /^\/notebooks$/,
   notebook: /^\/notebooks\/(?<notebookId>[^/]+)$/,
-  map: /^\/notebooks\/(?<notebookId>[^/]+)\/graph$/,
   page: /^\/notebooks\/(?<notebookId>[^/]+)\/sections\/(?<sectionId>[^/]+)\/pages\/(?<pageId>[^/]+)$/,
   notes: /^\/quick-notes$/,
   tasks: /^\/tasks$/,
@@ -31,6 +30,5 @@ export function matchRoute(pathname: string): Route | null {
 }
 
 export const notebookPath = (id: string) => `/notebooks/${id}`;
-export const mapPath = (notebookId: string) => `/notebooks/${notebookId}/graph`;
 export const pagePath = (page: { id: string; sectionId: string; notebookId: string }) =>
   `/notebooks/${page.notebookId}/sections/${page.sectionId}/pages/${page.id}`;

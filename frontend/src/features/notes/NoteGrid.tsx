@@ -34,12 +34,15 @@ function useMasonry(list: RefObject<HTMLUListElement | null>) {
       const now = { x: card.offsetLeft, y: card.offsetTop };
       const before = places.current.get(card.dataset.id!);
       if (before && !resized && (before.x !== now.x || before.y !== now.y)) {
-        card.animate([{ transform: `translate(${before.x - now.x}px, ${before.y - now.y}px)` }, { transform: "translate(0px, 0px)" }], {
-          duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 260,
-          easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
-          // A second move picks up where the first one is.
-          composite: "add",
-        });
+        card.animate(
+          [{ transform: `translate(${before.x - now.x}px, ${before.y - now.y}px)` }, { transform: "translate(0px, 0px)" }],
+          {
+            duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 260,
+            easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
+            // A second move picks up where the first one is.
+            composite: "add",
+          },
+        );
       }
       next.set(card.dataset.id!, now);
     }
@@ -55,7 +58,7 @@ function useMasonry(list: RefObject<HTMLUListElement | null>) {
       observer.current.observe(card);
       return () => observer.current?.unobserve(card);
     },
-    [arrange]
+    [arrange],
   );
 }
 
@@ -66,12 +69,14 @@ interface NoteGridProps {
   label: string;
   /** Has to show the new order right away. */
   onReorder: (ids: string[]) => void;
+  /** One below the other, for reading. */
+  asList?: boolean;
   /** `handle` goes on the button that opens the card. It is missing on the copy that follows the pointer. */
   children: (note: QuickNote, handle?: Handle) => ReactNode;
 }
 
 /** Notes as cards that can be dragged into another order. */
-export function NoteGrid({ notes, label, onReorder, children }: NoteGridProps) {
+export function NoteGrid({ notes, label, onReorder, asList, children }: NoteGridProps) {
   const list = useRef<HTMLUListElement>(null);
   const watch = useMasonry(list);
   /** The order while something is being dragged. */
@@ -110,7 +115,7 @@ export function NoteGrid({ notes, label, onReorder, children }: NoteGridProps) {
       onDragOver={rearrange}
       accessibility={spoken(
         (id) => noteName(notes.find((n) => n.id === id)!),
-        (id) => `position ${ids.indexOf(String(id)) + 1} of ${ids.length}`
+        (id) => `position ${ids.indexOf(String(id)) + 1} of ${ids.length}`,
       )}
       onDragCancel={() => {
         setDragged(null);
@@ -127,7 +132,12 @@ export function NoteGrid({ notes, label, onReorder, children }: NoteGridProps) {
           ref={list}
           aria-label={label}
           style={{ gridAutoRows: ROW, columnGap: GAP }}
-          className="grid grid-cols-[repeat(auto-fill,minmax(8.75rem,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(14.5rem,1fr))]"
+          className={clsx(
+            "grid",
+            asList
+              ? "mx-auto max-w-2xl"
+              : "grid-cols-[repeat(auto-fill,minmax(8.75rem,1fr))] sm:grid-cols-[repeat(auto-fill,minmax(14.5rem,1fr))]",
+          )}
         >
           {shown.map((note) => (
             <Cell key={note.id} id={note.id} watch={watch}>
@@ -141,7 +151,15 @@ export function NoteGrid({ notes, label, onReorder, children }: NoteGridProps) {
   );
 }
 
-function Cell({ id, watch, children }: { id: string; watch: ReturnType<typeof useMasonry>; children: (handle: Handle) => ReactNode }) {
+function Cell({
+  id,
+  watch,
+  children,
+}: {
+  id: string;
+  watch: ReturnType<typeof useMasonry>;
+  children: (handle: Handle) => ReactNode;
+}) {
   const { setNodeRef, isDragging, ...handle } = useSortable({ id });
   return (
     <li ref={setNodeRef} data-id={id} className={clsx("min-w-0 transition-opacity", isDragging && "opacity-25")}>

@@ -15,8 +15,8 @@ const THEMES: { id: ThemeMode; label: string }[] = [
 
 // Drawn in the colours of each theme, so these don't follow the current one.
 const LOOK = {
-  light: { frame: "#e3e5e6", opening: "#fafbfb", ink: "#121315", line: "#c6cacd", core: "#0cb879" },
-  dark: { frame: "#1d1f21", opening: "#0d0e0f", ink: "#f1f2f3", line: "#3b3e42", core: "#5ee9b5" },
+  light: { frame: "#dcf0e5", opening: "#f5fcf8", ink: "#0f2a1f", line: "#b9ddcb", core: "#0cb879" },
+  dark: { frame: "#16211d", opening: "#0a0f0e", ink: "#f2faf6", line: "#2e403b", core: "#5ee9b5" },
 };
 
 function Sketch({ look, className }: { look: keyof typeof LOOK; className?: string }) {

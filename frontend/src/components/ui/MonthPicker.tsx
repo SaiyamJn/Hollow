@@ -57,7 +57,7 @@ export function MonthPicker({ value, onSelect }: { value: Date | null; onSelect:
               className={clsx(
                 "relative mx-auto grid size-9 place-items-center rounded-[10px] text-[0.8125rem] tabular transition-colors pointer-coarse:size-10",
                 selected
-                  ? "bg-ink font-medium text-opening"
+                  ? "bg-accent font-medium text-on-accent"
                   : clsx("hover:bg-well-strong", day.getMonth() === cursor.getMonth() ? "text-ink" : "text-ink-3/60")
               )}
             >

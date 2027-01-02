@@ -19,7 +19,7 @@ var d=document.documentElement,s=localStorage,t=s.getItem("theme");
 var dark=t==="dark"||(t!=="light"&&matchMedia("(prefers-color-scheme: dark)").matches);
 d.classList.toggle("dark",dark);
 var f=s.getItem("hollow-font");if(f)d.dataset.font=f;
-var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=dark?"#17181a":"#e3e5e6";
+var m=document.querySelector('meta[name="theme-color"]');if(m)m.content=dark?"#0a0f0e":"#dcf0e5";
 var c=JSON.parse(s.getItem("hollow.focusColors")||"{}");for(var k in c)if(/^#[0-9a-f]{6}$/i.test(c[k]))d.style.setProperty("--focus-"+k,c[k]);
 }catch(e){}})()`;
 
@@ -28,7 +28,7 @@ const systemDark = () => matchMedia("(prefers-color-scheme: dark)").matches;
 function paint(mode: ThemeMode) {
   const dark = mode === "dark" || (mode === "system" && systemDark());
   document.documentElement.classList.toggle("dark", dark);
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#17181a" : "#e3e5e6");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", dark ? "#0a0f0e" : "#dcf0e5");
   return dark;
 }
 

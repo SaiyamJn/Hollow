@@ -1,37 +1,44 @@
 "use client";
 
-import { Archive, ArchiveRestore, Palette, Pin, PinOff, Trash2, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Archive, ArchiveRestore, LayoutGrid, Palette, Pin, PinOff, Rows2, Search, Trash2, X } from "lucide-react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { IconButton } from "@/components/ui/Button";
-import { Segmented } from "@/components/ui/Field";
 import { Popover } from "@/components/ui/Menu";
 import { Empty, Failed } from "@/components/ui/States";
 import { plural } from "@/features/library/actions";
-import { NotesSwitch } from "@/features/library/NotesSwitch";
 import { Heading, Screen } from "@/features/shell/Screen";
+import { aimedAt, neighbour, openMenuOf } from "@/lib/itemKeys";
+import { isBusy, isTyping } from "@/lib/keybinds";
 import { go, useQueryParam } from "@/lib/nav";
-import { blankNote, editNote, sortNotes, trashNotes, useNotes } from "@/lib/notes";
+import { blankNote, editNote, NOTE_COLORS, sortNotes, trashNotes, useNotes } from "@/lib/notes";
 import type { QuickNote } from "@/lib/types";
 import { uuid } from "@/lib/uuid";
-import { Capture } from "./Capture";
+import { useUi } from "@/stores/ui";
+import { Composer } from "./Composer";
 import { ColorPicker } from "./look";
 import { archiveNotes, NoteCard } from "./NoteCard";
 import { NoteEditor } from "./NoteEditor";
 import { NoteGrid } from "./NoteGrid";
+import { NoteChips, notesPath } from "./NoteRail";
 
 type Kind = QuickNote["kind"];
 
 export default function Notes() {
   const { notes, error, refetch } = useNotes();
   const archive = useQueryParam("view") === "archive";
+  const label = useQueryParam("label");
+  const { noteView, set } = useUi();
+  const [text, setText] = useState("");
+  /** The note being written at the top, which isn't among the others yet. */
+  const [writing, setWriting] = useState<string | null>(null);
   const openId = useQueryParam("note");
   const starting = useQueryParam("new") as Kind | null;
   const action = useQueryParam("action");
 
   // The open note is part of the address, so the back button closes it.
   const here = (params: Record<string, string> = {}) => {
-    const query = new URLSearchParams({ ...(archive ? { view: "archive" } : {}), ...params }).toString();
+    const query = new URLSearchParams({ ...(archive ? { view: "archive" } : label ? { label } : {}), ...params }).toString();
     return "/quick-notes" + (query && `?${query}`);
   };
   const pushed = useRef(false);
@@ -66,9 +73,19 @@ export default function Notes() {
   }, [gone]);
 
   const { pinned, others } = useMemo(() => {
-    const inView = (notes ?? []).filter((n) => n.archived === archive);
+    const looking = text.trim().toLowerCase();
+    const inView = (notes ?? []).filter(
+      (n) =>
+        n.id !== writing &&
+        n.archived === archive &&
+        (!label || n.labels.includes(label)) &&
+        (!looking ||
+          [n.title, n.content, ...n.labels, ...(n.items ?? []).map((i) => i.text)].some((s) =>
+            s.toLowerCase().includes(looking),
+          )),
+    );
     return { pinned: inView.filter((n) => n.pinned), others: inView.filter((n) => !n.pinned) };
-  }, [notes, archive]);
+  }, [notes, archive, label, text, writing]);
   const count = pinned.length + others.length;
 
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
@@ -81,19 +98,64 @@ export default function Notes() {
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  useEffect(() => {
-    if (!selecting || openId) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+  const look = useRef<HTMLInputElement>(null);
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if (e.defaultPrevented || openId || e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target) || isBusy()) return;
+    const act = (run: () => unknown) => {
       e.preventDefault();
+      run();
+    };
+    if (e.key === "Escape") {
+      if (selecting) return act(clear);
+      if ((archive || label) && e.isTrusted) return act(() => go(notesPath()));
+      return;
+    }
+    if (e.key === "/") return act(() => look.current?.focus());
+
+    const cards = [...document.querySelectorAll<HTMLElement>("#content [data-note]")];
+    const on = cards.find((c) => c === document.activeElement);
+    const key = { j: "ArrowRight", k: "ArrowLeft" }[e.key] ?? e.key;
+    if (key.startsWith("Arrow")) {
+      // Arrows that carry a picked-up card have been claimed by now.
+      if (!cards.length) return;
+      if (!on)
+        return document.activeElement === document.body || document.activeElement?.id === "content"
+          ? act(() => cards[0].focus())
+          : undefined;
+      return act(() => neighbour(cards, on, key)?.focus());
+    }
+    const aimed = aimedAt(cards);
+    const note = aimed && notes?.find((n) => n.id === aimed.dataset.note);
+    const some = selecting ? selection : note ? [note] : [];
+    if (!some.length) return;
+    /** The card after this one has the keyboard next. */
+    const moveOn = () => {
+      const at = on ? cards.indexOf(on) : -1;
+      if (on) (cards[at + 1] ?? cards[at - 1])?.focus();
       clear();
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [selecting, openId]);
+    const color = NOTE_COLORS[Number(key) - 1];
+    if (color) return act(() => some.forEach((n) => editNote(n, { color })));
+    if (key === "x" && note) return act(() => toggle(note.id));
+    if (key === "p") return act(() => some.forEach((n) => editNote(n, { pinned: !some.every((m) => m.pinned) })));
+    if (key === "m" && aimed) return act(() => openMenuOf(aimed));
+    if (key === "e") {
+      moveOn();
+      return act(() => archiveNotes(some, !archive));
+    }
+    if (key === "Delete" || key === "Backspace") {
+      moveOn();
+      return act(() => void trashNotes(some));
+    }
+  });
+  useEffect(() => {
+    const listen = (e: KeyboardEvent) => onKey(e);
+    document.addEventListener("keydown", listen);
+    return () => document.removeEventListener("keydown", listen);
+  }, []);
 
   const grid = (list: QuickNote[], label: string) => (
-    <NoteGrid notes={list} label={label} onReorder={(ids) => void sortNotes(ids)}>
+    <NoteGrid notes={list} label={label} asList={noteView === "list"} onReorder={(ids) => void sortNotes(ids)}>
       {(note, handle) => (
         <NoteCard
           note={note}
@@ -109,46 +171,78 @@ export default function Notes() {
 
   return (
     <Screen
-      title={archive ? "Archive" : "Quick notes"}
+      title={archive ? "Archive" : (label ?? "Quick notes")}
       quiet
-      middle={<NotesSwitch value="quick-notes" />}
+      width="full"
+      className="max-w-[92rem]"
+      actions={
+        <IconButton
+          label={noteView === "grid" ? "Show as a list" : "Show as a grid"}
+          onClick={() => set({ noteView: noteView === "grid" ? "list" : "grid" })}
+        >
+          {noteView === "grid" ? <Rows2 /> : <LayoutGrid />}
+        </IconButton>
+      }
       floating={selecting && !openId && <SelectionBar notes={selection} archive={archive} clear={clear} />}
     >
       <Heading
         sub={notes && (archive ? `${count} archived` : plural(count, "note"))}
         aside={
-          <Segmented
-            label="Show"
-            value={archive ? "archive" : "notes"}
-            onChange={(view) => {
-              clear();
-              go(view === "archive" ? "/quick-notes?view=archive" : "/quick-notes", { replace: true });
-            }}
-            options={[
-              { value: "notes", label: "Notes" },
-              { value: "archive", label: "Archive" },
-            ]}
-          />
+          <label className="flex h-9 w-52 items-center gap-2 rounded-full bg-well px-3.5 text-[0.8125rem] text-ink-3 ring-1 ring-line ring-inset focus-within:ring-2 focus-within:ring-accent">
+            <Search size={14} className="shrink-0" />
+            <input
+              ref={look}
+              aria-label="Look through your notes"
+              placeholder="Filter"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                e.preventDefault();
+                setText("");
+                e.currentTarget.blur();
+              }}
+              className="min-w-0 flex-1 bg-transparent text-ink outline-none"
+            />
+            {text && (
+              <button type="button" aria-label="Clear" onClick={() => setText("")} className="hover:text-ink">
+                <X size={14} />
+              </button>
+            )}
+          </label>
         }
       >
-        Quick notes
+        {archive ? "Archive" : (label ?? "Quick notes")}
       </Heading>
-      {!archive && <Capture onNewList={() => open({ note: uuid(), new: "list" })} className="mb-8" />}
+      <div className="mb-5 lg:hidden">
+        <NoteChips />
+      </div>
+      {!archive && notes && (
+        <div className="mb-8">
+          <Composer notes={notes} label={label} current={writing} onCurrent={setWriting} />
+        </div>
+      )}
 
       {!notes ? (
         error ? (
           <Failed error={error} what="your notes" retry={() => void refetch()} />
         ) : (
-          <div role="status" aria-label="Loading" className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(14.5rem,1fr))]">
+          <div
+            role="status"
+            aria-label="Loading"
+            className="grid grid-cols-2 gap-3 sm:grid-cols-[repeat(auto-fill,minmax(14.5rem,1fr))]"
+          >
             {[92, 140, 76, 120].map((height, i) => (
               <div key={i} style={{ height }} className="animate-shimmer rounded-card bg-well" />
             ))}
           </div>
         )
       ) : count === 0 ? (
-        archive ? (
+        text.trim() ? (
+          <Empty title="Nothing found">No note here mentions “{text.trim()}”.</Empty>
+        ) : archive ? (
           <Empty title="Nothing archived">Archive notes you’re done with but want to keep.</Empty>
-        ) : (
+        ) : writing ? null : (
           <Empty title="No notes yet">Shopping lists, half an idea, a phone number. Anything that doesn’t need a page.</Empty>
         )
       ) : (
@@ -184,7 +278,11 @@ function SelectionBar({ notes, archive, clear }: { notes: QuickNote[]; archive: 
     clear();
   };
   return (
-    <div role="toolbar" aria-label="Selected notes" className="flex animate-pop items-center gap-0.5 rounded-[14px] bg-raised p-1.5 shadow-raise">
+    <div
+      role="toolbar"
+      aria-label="Selected notes"
+      className="flex animate-pop items-center gap-0.5 rounded-[14px] bg-raised p-1.5 shadow-raise"
+    >
       <IconButton label="Clear the selection" onClick={clear}>
         <X />
       </IconButton>
@@ -197,7 +295,17 @@ function SelectionBar({ notes, archive, clear }: { notes: QuickNote[]; archive: 
       >
         {allPinned ? <PinOff /> : <Pin />}
       </IconButton>
-      <Popover label="Colour" side="top" align="center" className="p-1.5!" trigger={<IconButton label="Colour"><Palette /></IconButton>}>
+      <Popover
+        label="Colour"
+        side="top"
+        align="center"
+        className="p-1.5!"
+        trigger={
+          <IconButton label="Colour">
+            <Palette />
+          </IconButton>
+        }
+      >
         <ColorPicker onPick={(color) => act(() => notes.forEach((n) => editNote(n, { color })))()} />
       </Popover>
       <IconButton label={archive ? "Take out of the archive" : "Archive"} onClick={act(() => archiveNotes(notes, !archive))}>

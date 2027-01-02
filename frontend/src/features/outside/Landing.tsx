@@ -2,17 +2,13 @@
 
 import clsx from "clsx";
 import { ArrowDown, Lock } from "lucide-react";
-import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { buttonClass } from "@/components/ui/Button";
 import { Mark } from "@/components/ui/Mark";
 import { FOCUS, focusColor } from "@/lib/focus";
-import { useMedia } from "@/lib/hooks";
 import { useSignUpOpen } from "./forms";
 import { Wordmark } from "./Outside";
-
-const CabinetScene = dynamic(() => import("@/three/CabinetScene"), { ssr: false });
 
 export function Landing() {
   return (
@@ -28,7 +24,7 @@ export function Landing() {
         <div className="max-w-[40rem] animate-rise">
           <h1 className="text-[clamp(3rem,8.2vw,6.25rem)] leading-[0.96] tracking-[-0.05em]">Room to think</h1>
           <p className="mt-5 max-w-[30rem] text-lg leading-relaxed text-pretty text-ink-2 sm:text-xl">
-            Notebooks, tasks and a calendar in one quiet place, on a server you own.
+            Notebooks, notes and tasks in one quiet place, on a server you own.
           </p>
           <Start className="mt-9" />
         </div>
@@ -47,10 +43,10 @@ export function Landing() {
       >
         <section className="px-6 pt-20 sm:px-10 lg:px-[7vw] lg:pt-28">
           <Words title="Everything has its place">
-            A section is a niche, and its pages stand in it. Link two pages and a thread runs between them, so a notebook shows
-            you how it hangs together.
+            Notebooks for what you know. Quick notes for what crosses your mind. A board for what you are in the middle of.
           </Words>
-          <DemoMap />
+          <DemoBoard />
+          <DemoNotes />
         </section>
 
         <div className="grid gap-x-16 gap-y-20 px-6 pt-20 sm:px-10 lg:grid-cols-2 lg:px-[7vw] lg:pt-28">
@@ -120,93 +116,71 @@ const Words = ({ title, children }: { title: string; children: ReactNode }) => (
   </div>
 );
 
-// ── A notebook to look at ──
+// ── Things to look at ──
 
-const SAMPLE: [section: string, pages: [title: string, light: number][]][] = [
-  [
-    "Kitchen rebuild",
-    [
-      ["Measurements", 0.9],
-      ["Counter options", 0.6],
-      ["Suppliers", 0],
-      ["Budget", 0.8],
-      ["Permits", 0],
-      ["Lighting plan", 0.4],
-    ],
-  ],
-  [
-    "Garden",
-    [
-      ["Planting calendar", 0.7],
-      ["Soil log", 0],
-      ["Seed list", 0.3],
-      ["Watering", 0],
-    ],
-  ],
-  [
-    "Reading",
-    [
-      ["How buildings learn", 0],
-      ["In praise of shadows", 0.5],
-      ["Quotes", 0],
-      ["A pattern language", 0],
-    ],
-  ],
-  ["Journal", []],
+const COLUMNS = ["To do", "In progress", "Done"];
+const CARDS: [title: string, label: string, color: string, column: number][] = [
+  ["Order the terrazzo samples", "Errand", "orange", 0],
+  ["Write the opening chapter", "Writing", "purple", 0],
+  ["Plan the spring beds", "Garden", "green", 1],
+  ["Three directions for the logo", "Studio", "blue", 1],
+  ["Book train seats", "Errand", "orange", 2],
 ];
-const SAMPLE_LINKS = [
-  ["Measurements", "Counter options"],
-  ["Counter options", "Budget"],
-  ["Budget", "Suppliers"],
-  ["Permits", "Measurements"],
-  ["Lighting plan", "In praise of shadows"],
-  ["Planting calendar", "Seed list"],
-  ["Planting calendar", "Soil log"],
-  ["Quotes", "In praise of shadows"],
-  ["A pattern language", "How buildings learn"],
-  ["How buildings learn", "Measurements"],
-];
-function notebook(list: typeof SAMPLE) {
-  const pages = list.flatMap(([, titles], section) =>
-    titles.map(([title, light]) => ({ id: title, title, light, section, href: "/login" })),
-  );
-  return {
-    sections: list.map(([title]) => ({ id: title, title, sealed: title === "Journal" })),
-    pages,
-    links: SAMPLE_LINKS.map((pair) => pair.map((t) => pages.findIndex((p) => p.title === t)) as [number, number]).filter(
-      (pair) => !pair.includes(-1),
-    ),
-  };
-}
-const WIDE = { ...notebook(SAMPLE), inset: { top: 24, bottom: 24, side: 44 } };
-// One section less, so the titles stay large enough to read.
-const NARROW = { ...notebook(SAMPLE.filter(([title]) => title !== "Reading")), inset: { top: 8, bottom: 8, side: 10 } };
-const nothing = () => undefined;
 
-function Demo(notebook: typeof WIDE) {
-  const [picked, setPicked] = useState<number | null>(null);
-  return <CabinetScene fixed {...notebook} picked={picked} onPick={setPicked} onOpen={setPicked} onUnlock={nothing} />;
-}
-
-/** The real map, with a made-up notebook. */
-function DemoMap() {
-  const host = useRef<HTMLDivElement>(null);
-  const [near, setNear] = useState(false);
-  const wide = useMedia("(min-width: 640px)");
-  useEffect(() => {
-    const watch = new IntersectionObserver(([entry]) => entry.isIntersecting && setNear(true), { rootMargin: "200px" });
-    watch.observe(host.current!);
-    return () => watch.disconnect();
-  }, []);
+/** A small board that works: each card moves on when it is pressed. */
+function DemoBoard() {
+  const [at, setAt] = useState(CARDS.map(([, , , column]) => column));
   return (
-    <div ref={host} role="img" aria-label="A notebook drawn as niches with pages in them, and threads between linked pages">
-      {/* Only to look at: its pages don't exist, so the keyboard skips them. */}
-      <div inert={!near} className="relative mt-8 h-[min(184vw,46rem)] sm:h-[34rem] lg:mt-6 lg:h-[38rem]">
-        {near && <Demo key={String(wide)} {...(wide ? WIDE : NARROW)} />}
-      </div>
+    <div role="group" aria-label="Example board" className="mt-10 grid gap-3 sm:grid-cols-3">
+      {COLUMNS.map((name, column) => (
+        <section key={name} className="rounded-[18px] bg-well p-2.5 pb-3 ring-1 ring-line ring-inset sm:min-h-80">
+          <h3 className="flex items-center gap-2 px-2 pt-1 pb-3 text-sm font-semibold">
+            {name}
+            <span className="font-normal tabular text-ink-3">{at.filter((c) => c === column).length}</span>
+          </h3>
+          <ul className="space-y-2">
+            {CARDS.map(
+              ([title, label, color], i) =>
+                at[i] === column && (
+                  <li key={title} className="animate-rise">
+                    <button
+                      type="button"
+                      aria-label={`${title}. Move it on from ${name}`}
+                      onClick={() => setAt(at.map((c, j) => (j === i ? (c + 1) % COLUMNS.length : c)))}
+                      className="w-full rounded-[14px] bg-raised p-3.5 text-left shadow-lift transition-[box-shadow,translate] hover:-translate-y-0.5 hover:shadow-raise"
+                    >
+                      <span data-color={color} className="inline-block rounded-full px-2 py-0.5 text-[0.6875rem] font-medium tag">
+                        {label}
+                      </span>
+                      <span className={clsx("mt-2 block text-[0.9375rem] leading-snug", column === 2 && "text-ink-3 line-through")}>{title}</span>
+                    </button>
+                  </li>
+                ),
+            )}
+          </ul>
+        </section>
+      ))}
     </div>
   );
 }
+
+const NOTES: [text: string, color: string][] = [
+  ["Oat milk, lemons, the good bread", "yellow"],
+  ["Ask Ana about the cabin in May", "blue"],
+  ["A door that is also a shelf?", "pink"],
+  ["Gate code is on the fridge", "green"],
+  ["Film: the one with the lighthouse", "purple"],
+];
+
+const DemoNotes = () => (
+  <ul aria-label="Example notes" className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+    {NOTES.map(([text, color], i) => (
+      <li key={text} className={clsx("rounded-[18px] p-4 text-[0.9375rem] leading-snug shadow-lift sm:min-h-32 paper", `c-${color}`, i === 4 && "max-sm:col-span-2")}>
+        {text}
+      </li>
+    ))}
+  </ul>
+);
 
 const TASKS: Record<string, [string, boolean][]> = {
   critical: [

@@ -78,7 +78,7 @@ export function glowTexture() {
 /** A photo studio: a dim room with a few long lights, so edges catch clean highlights. */
 function studio(stage: Stage, dark: boolean) {
   const room = new Scene();
-  room.background = new Color(dark ? 0x17181a : 0xb9bcbf);
+  room.background = new Color(dark ? 0x121a17 : 0xb4c4bb);
   const box = new BoxGeometry();
   const lamp = (power: number, size: [number, number, number], at: [number, number, number]) => {
     const mesh = new Mesh(box, new MeshBasicMaterial({ color: new Color(power, power, power) }));

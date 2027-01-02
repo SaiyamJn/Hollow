@@ -28,6 +28,7 @@ import {
   restoreTask,
 } from "@/lib/api";
 import { pageTitle } from "@/lib/dates";
+import { useItemKeys } from "@/lib/itemKeys";
 import { go, useQueryParam } from "@/lib/nav";
 import { noteName } from "@/lib/notes";
 import { keys, queryClient } from "@/lib/query";
@@ -180,6 +181,12 @@ export default function Bin() {
     if (ok) await run(list, "destroy");
   }
 
+  const withItem = (act: (item: Item) => void) => (id: string) => {
+    const item = shown?.find((i) => i.id === id);
+    if (item && !busy.includes(id)) act(item);
+  };
+  useItemKeys({ delete: withItem((item) => void destroy([item])), r: withItem((item) => void restore(item)) });
+
   return (
     <Screen title="Recycle bin" quiet width="narrow">
       <Heading
@@ -223,6 +230,8 @@ export default function Bin() {
           {shown.map((item) => (
             <li
               key={item.id}
+              data-item={item.id}
+              tabIndex={0}
               className="flex items-center gap-3 rounded-[12px] py-2 pr-1.5 pl-2.5 transition-colors hover:bg-well aria-busy:opacity-50"
               aria-busy={busy.includes(item.id) || undefined}
             >

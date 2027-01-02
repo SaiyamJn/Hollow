@@ -20,13 +20,11 @@ import {
   StickyNote,
   Sun,
   Trash2,
-  Waypoints,
 } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { Fragment, useDeferredValue, useState, type ReactNode } from "react";
 import { Mark } from "@/components/ui/Mark";
 import {
-  currentNotebook,
   newNotebook,
   newPageAnywhere,
   notebookSealed,
@@ -40,7 +38,7 @@ import { comboKeys, useKeybinds, type ShortcutId } from "@/lib/keybinds";
 import { matches } from "@/lib/match";
 import { go } from "@/lib/nav";
 import { keys } from "@/lib/query";
-import { mapPath, matchRoute, notebookPath, pagePath } from "@/lib/routes";
+import { matchRoute, notebookPath, pagePath } from "@/lib/routes";
 import { flatten } from "@/lib/taskCache";
 import { useTheme } from "@/lib/theme";
 import { useTasks } from "@/lib/useTasks";
@@ -129,7 +127,7 @@ function Results({ close }: { close: () => void }) {
           run: () => go(`/quick-notes?note=${n.id}${n.archived ? "&view=archive" : ""}`),
         })),
       },
-      { heading: "Commands", items: [...local.create, ...local.places].filter((c) => matches(c.label, query)) }
+      { heading: "Commands", items: [...local.create, ...local.places].filter((c) => matches(c.label, query)) },
     );
   }
   const filled = groups.filter((g) => g.items.length);
@@ -220,7 +218,7 @@ function Highlight({ text, query }: { text: string; query: string }) {
       </mark>
     ) : (
       <Fragment key={i}>{part}</Fragment>
-    )
+    ),
   );
 }
 
@@ -233,11 +231,10 @@ function useLocalResults(query: string) {
   const { data: tasks } = useTasks();
   const { data: recentPages = [] } = useQuery({ queryKey: keys.recent, queryFn: () => fetchRecentPages() });
   const onPage = matchRoute(location.pathname)?.screen === "page";
-  const mapOf = currentNotebook();
 
   const open = notebooks.filter((nb) => !notebookSealed(nb, passwords));
   const allPages = open.flatMap((nb) =>
-    nb.sections.filter((s) => !sectionSealed(s, passwords)).flatMap((s) => s.pages.map((p) => ({ p, s, nb })))
+    nb.sections.filter((s) => !sectionSealed(s, passwords)).flatMap((s) => s.pages.map((p) => ({ p, s, nb }))),
   );
 
   const recent: Result[] = recentPages
@@ -253,21 +250,24 @@ function useLocalResults(query: string) {
     }));
 
   const create: Result[] = [
-    { id: "new-task", label: "New task", icon: <SquareCheck />, run: newTask },
-    { id: "new-page", label: "New page", icon: <FilePlus2 />, run: () => void newPageAnywhere() },
-    { id: "new-note", label: "New quick note", icon: <StickyNote />, run: () => go("/quick-notes?action=new-note") },
+    { id: "new-task", label: "New task", icon: <SquareCheck />, keys: "newTask", run: newTask },
+    { id: "new-page", label: "New page", icon: <FilePlus2 />, keys: "newPage", run: () => void newPageAnywhere() },
+    {
+      id: "new-note",
+      label: "New quick note",
+      icon: <StickyNote />,
+      keys: "newNote",
+      run: () => go("/quick-notes?action=new-note"),
+    },
     { id: "journal", label: "Open today’s journal", icon: <CalendarHeart />, keys: "daily", run: () => void openJournal() },
     { id: "new-notebook", label: "New notebook", icon: <BookPlus />, run: () => void newNotebook() },
   ];
   const places: Result[] = [
     { id: "go-home", label: "Home", icon: <House />, keys: "home", run: () => go("/") },
     { id: "go-tasks", label: "Tasks", icon: <SquareCheck />, keys: "tasks", run: () => go("/tasks") },
-    { id: "go-calendar", label: "Calendar", icon: <CalendarDays />, run: () => go("/calendar") },
+    { id: "go-calendar", label: "Calendar", icon: <CalendarDays />, keys: "calendar", run: () => go("/calendar") },
     { id: "go-notes", label: "Quick notes", icon: <StickyNote />, keys: "quickNotes", run: () => go("/quick-notes") },
     { id: "go-notebooks", label: "Notebooks", icon: <BookText />, keys: "notebooks", run: () => go("/notebooks") },
-    ...(mapOf
-      ? [{ id: "go-map", label: `Map of ${mapOf.title}`, icon: <Waypoints />, keys: "graph" as const, run: () => go(mapPath(mapOf.id)) }]
-      : []),
     { id: "go-settings", label: "Settings", icon: <Settings />, keys: "settings", run: () => go("/settings") },
     { id: "go-bin", label: "Recycle bin", icon: <Trash2 />, run: () => go("/recycle-bin") },
     ...(onPage

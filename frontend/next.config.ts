@@ -35,6 +35,10 @@ const config: NextConfig = {
   reactStrictMode: true,
   // Socket.io's address ends in a slash, and a WebSocket can't follow a redirect.
   skipTrailingSlashRedirect: true,
+  async redirects() {
+    // Notebooks had a map once.
+    return [{ source: "/notebooks/:id/graph", destination: "/notebooks/:id", permanent: true }];
+  },
   async rewrites() {
     return [
       { source: "/api/:path*", destination: `${api}/:path*` },

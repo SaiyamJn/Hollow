@@ -16,7 +16,6 @@ export const screens = {
   home: part(() => import("./home/Home"), <Loading />),
   notebooks: part(() => import("./library/Notebooks"), <Loading />),
   notebook: part(() => import("./library/Notebook"), <Loading />),
-  map: part(() => import("./map/Map"), <Loading />),
   page: part(() => import("./page/Page"), <Loading />),
   notes: part(() => import("./notes/Notes"), <Loading />),
   tasks: part(() => import("./tasks/Tasks"), <Loading />),

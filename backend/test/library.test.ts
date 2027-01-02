@@ -253,3 +253,35 @@ test("section passwords can be in any script", async () => {
   assert.equal((await read(encodeURIComponent("something else"))).status, 401);
   assert.equal((await read("%zz")).status, 400);
 });
+
+test("tasks keep their place on the board, in their class and in My Day", async () => {
+  const { token } = await account();
+  const first = (await call("GET", "/tasks/classes", token)).body;
+  assert.deepEqual([first.columns.length, first.labels, first.lists], [3, [], {}]);
+  const setup = { labels: [{ id: "l1", name: "Errand", color: "red" }], lists: { Home: { color: "blue", sections: [{ id: "s1", name: "Kitchen" }] } } };
+  assert.equal((await call("PUT", "/tasks/setup", token, setup)).body.columns.length, 3);
+  assert.equal((await call("PUT", "/tasks/setup", token, { columns: [] })).status, 400);
+
+  const input = { title: "Shelf", group: "Home", section: "s1", labels: ["l1"], status: "doing", myDay: "2027-01-02", order: 5 };
+  const { body: task } = await call("POST", "/tasks", token, input);
+  assert.deepEqual({ ...input, ...task }, task);
+
+  await call("POST", "/tasks/classes/rename", token, { oldName: "Home", newName: "House" });
+  assert.deepEqual((await call("GET", "/tasks/classes", token)).body.lists, { House: setup.lists.Home });
+  // An older app only knows the class. Its section goes with it.
+  const renamed = (await call("GET", `/tasks/${task.id}`, token)).body;
+  assert.deepEqual([renamed.group, renamed.section], ["House", "s1"]);
+  const moved = (await call("PATCH", `/tasks/${task.id}`, token, { group: "Work" })).body;
+  assert.deepEqual([moved.section, moved.labels, moved.status], ["", ["l1"], "doing"]);
+  assert.equal((await call("PATCH", `/tasks/${task.id}`, token, { myDay: null })).body.myDay, null);
+  await call("POST", "/tasks/classes/delete", token, { name: "House" });
+  assert.deepEqual((await call("GET", "/tasks/classes", token)).body.lists, {});
+});
+
+test("labels on quick notes are kept", async () => {
+  const { token } = await account();
+  const note = (await call("POST", "/quick-notes", token, { content: "Milk", labels: ["Shop"] })).body;
+  assert.deepEqual(note.labels, ["Shop"]);
+  assert.deepEqual((await call("PATCH", `/quick-notes/${note.id}`, token, { pinned: true })).body.labels, ["Shop"]);
+  assert.deepEqual((await call("PATCH", `/quick-notes/${note.id}`, token, { labels: [] })).body.labels, []);
+});

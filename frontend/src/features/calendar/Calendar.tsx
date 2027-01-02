@@ -3,7 +3,7 @@
 import { DndContext, DragOverlay, pointerWithin, rectIntersection, type DragEndEvent } from "@dnd-kit/core";
 import clsx from "clsx";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button, IconButton } from "@/components/ui/Button";
 import { jump, spoken, useDragSensors } from "@/components/ui/drag";
@@ -29,6 +29,7 @@ import {
   weekDays,
 } from "@/lib/dates";
 import { useNow } from "@/lib/hooks";
+import { isBusy, isTyping } from "@/lib/keybinds";
 import { datedTasks, expandForRange, groupByDay, tasksOnDay, type CalendarTask } from "@/lib/occurrences";
 import { taskActions, useTasks } from "@/lib/useTasks";
 import { useUi } from "@/stores/ui";
@@ -61,6 +62,23 @@ export default function Calendar() {
   const tasksOn = (d: Date) => tasksOnDay(byDay, d);
 
   const step = (by: 1 | -1) => setDay(view === "week" ? addDays(day, 7 * by) : addMonths(day, by));
+  const onKey = useEffectEvent((e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || isTyping(e.target) || isBusy()) return;
+    const shown = ({ m: "month", w: "week", a: "agenda" } as const)[e.key];
+    const by = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
+    // On the buttons that choose a view, arrows go through those.
+    if (by && (view === "agenda" || (e.target instanceof Element && e.target.closest('[role="radiogroup"]')))) return;
+    if (!shown && !by && e.key !== "t") return;
+    e.preventDefault();
+    if (shown) set({ calendarView: shown });
+    else if (by) step(by);
+    else setDay(today);
+  });
+  useEffect(() => {
+    const listen = (e: KeyboardEvent) => onKey(e);
+    document.addEventListener("keydown", listen);
+    return () => document.removeEventListener("keydown", listen);
+  }, []);
   const swipe = useRef<{ x: number; y: number } | null>(null);
 
   const sensors = useDragSensors({
@@ -100,7 +118,7 @@ export default function Calendar() {
       quiet
       width={view === "agenda" ? "narrow" : "full"}
       className={clsx(
-        view !== "agenda" && "lg:flex lg:h-[calc(100%-var(--topbar))] lg:flex-col lg:pb-6",
+        view !== "agenda" && "lg:flex lg:h-[calc(100%-var(--topbar))] lg:flex-col lg:pb-[calc(var(--tabbar)+0.75rem)]",
         view === "month" && "lg:min-h-[43rem]"
       )}
       actions={

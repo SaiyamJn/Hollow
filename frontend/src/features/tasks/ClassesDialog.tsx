@@ -8,36 +8,24 @@ import { Button, IconButton } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { inputClass } from "@/components/ui/Field";
 import { Grip, Sortable } from "@/components/ui/Sortable";
-import { deleteTaskClass, errorText, renameTaskClass, saveTaskClasses } from "@/lib/api";
-import { keys, queryClient } from "@/lib/query";
-import type { TaskClasses } from "@/lib/types";
+import { deleteTaskClass, errorText, renameTaskClass } from "@/lib/api";
 import { useTaskClasses } from "@/lib/useTasks";
-
-const refresh = () =>
-  Promise.all([
-    queryClient.invalidateQueries({ queryKey: keys.classes }),
-    queryClient.invalidateQueries({ queryKey: keys.tasks }),
-  ]);
+import { refresh, saveClasses } from "./listMenus";
 
 /** Name, order and default of the classes tasks can be in. */
 export function ClassesDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { classes, defaultClass } = useTaskClasses();
   const [name, setName] = useState("");
 
-  async function save(next: string[], fallback = defaultClass) {
-    try {
-      queryClient.setQueryData<TaskClasses>(keys.classes, await saveTaskClasses(next, fallback));
-    } catch (err) {
-      toast.error(errorText(err));
-      throw err;
-    }
-  }
+  const save = (next: string[], fallback = defaultClass) => saveClasses(next, fallback);
 
   function add() {
     const wanted = name.trim();
     if (!wanted) return;
     if (classes.some((c) => c.toLowerCase() === wanted.toLowerCase())) return void toast(`There is already a class “${wanted}”.`);
-    void save([...classes, wanted]).then(() => setName("")).catch(() => undefined);
+    void save([...classes, wanted])
+      .then(() => setName(""))
+      .catch(() => undefined);
   }
 
   return (
@@ -47,13 +35,7 @@ export function ClassesDialog({ open, onOpenChange }: { open: boolean; onOpenCha
       title="Classes"
       description="Group tasks by area. New tasks go to the starred one unless you pick another."
     >
-      <Sortable
-        label="Classes"
-        name={(c) => c.id}
-        className="-mx-2"
-        items={classes.map((c) => ({ id: c }))}
-        onReorder={save}
-      >
+      <Sortable label="Classes" name={(c) => c.id} className="-mx-2" items={classes.map((c) => ({ id: c }))} onReorder={save}>
         {({ id }) => (
           <div className="group/item flex h-11 items-center gap-1 rounded-control px-1 hover:bg-well">
             <Grip label={id} />

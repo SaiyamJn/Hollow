@@ -24,7 +24,7 @@ export const viewport: Viewport = {
   viewportFit: "cover",
   // The keyboard shrinks the layout, so toolbars stay above it.
   interactiveWidget: "resizes-content",
-  themeColor: "#e3e5e6",
+  themeColor: "#dcf0e5",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

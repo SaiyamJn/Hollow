@@ -65,7 +65,13 @@ export function Reminders() {
                 <X />
               </IconButton>
             </div>
-            <Button size="sm" variant="ghost" icon={<AlarmClock size={15} />} onClick={() => snooze(task.id)} className="mt-2 -ml-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              icon={<AlarmClock size={15} />}
+              onClick={() => snooze(task.id)}
+              className="mt-2 -ml-1"
+            >
               Remind me in an hour
             </Button>
           </article>

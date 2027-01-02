@@ -153,6 +153,7 @@ model QuickNote {
   archived  Boolean   @default(false)
   /// Higher = nearer the top within pinned / unpinned groups
   sortOrder Int       @default(0)
+  labels    String[]  @default([])
   /// Soft-delete — purged permanently 7 days after this timestamp
   deletedAt DateTime?
   owner     User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
@@ -196,6 +197,16 @@ model Task {
   parentTask     Task?     @relation("SubTasks", fields: [parentTaskId], references: [id], onDelete: Cascade)
   parentTaskId   String?
   subtasks       Task[]    @relation("SubTasks")
+  /// Column on the board, by id. Empty is the first one; finished tasks are always in the last
+  status         String    @default("")
+  /// Section within the class, by id
+  section        String    @default("")
+  /// Label ids. Names and colours are in the owner's preferences
+  labels         String[]  @default([])
+  /// The day (YYYY-MM-DD, as its owner sees it) it was picked for "My Day"
+  myDay          String?
+  /// Chosen order, higher is nearer the top. Starts as the second it was created
+  order          Float     @default(0)
   /// Soft-delete — purged permanently 7 days after this timestamp
   deletedAt      DateTime?
   createdAt      DateTime  @default(now())

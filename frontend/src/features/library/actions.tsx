@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRightLeft, FilePlus2, KeyRound, Lock, LockOpen, Pencil, Plus, Trash2, Waypoints } from "lucide-react";
+import { ArrowRightLeft, FilePlus2, KeyRound, Lock, LockOpen, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { create } from "zustand";
 import { askText, confirm } from "@/components/ui/ask";
@@ -30,7 +30,7 @@ import {
 import { flushEdits } from "@/lib/flush";
 import { go } from "@/lib/nav";
 import { keys, queryClient } from "@/lib/query";
-import { mapPath, matchRoute, notebookPath, pagePath } from "@/lib/routes";
+import { matchRoute, notebookPath, pagePath } from "@/lib/routes";
 import type { Notebook, PageMeta, Section } from "@/lib/types";
 import { passwordFor, useUnlock } from "@/stores/unlock";
 
@@ -62,13 +62,6 @@ async function attempt<T>(run: () => Promise<T>): Promise<T | undefined> {
 
 const notebookOf = (id: string) =>
   queryClient.getQueryData<Notebook[]>(keys.notebooks)?.find((nb) => nb.id === id);
-/** The notebook on screen, for shortcuts that act on "this" notebook. */
-export const currentNotebook = () => {
-  const list = queryClient.getQueryData<Notebook[]>(keys.notebooks);
-  const id = matchRoute(location.pathname)?.params.notebookId;
-  return list?.find((nb) => nb.id === id) ?? list?.[0];
-};
-
 // ── Locks ──
 
 /** Asks for the password until it is right. False when the person gave up. */
@@ -349,7 +342,6 @@ export function notebookMenu(nb: Notebook, passwords: Passwords): MenuEntry[] {
   const sealed = notebookSealed(nb, passwords);
   return [
     !sealed && { label: "New section…", icon: <Plus />, onSelect: () => void newSection(nb) },
-    !sealed && { label: "Open map", icon: <Waypoints />, onSelect: () => go(mapPath(nb.id)) },
     { label: "Rename…", icon: <Pencil />, onSelect: () => void renameItem("notebook", nb) },
     ...lockEntries("notebooks", nb, sealed),
     "line",

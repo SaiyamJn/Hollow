@@ -79,6 +79,7 @@ export interface QuickNote {
   color: string;
   pinned: boolean;
   archived: boolean;
+  labels: string[];
   sortOrder: number;
   deletedAt: string | null;
   createdAt: string;
@@ -110,6 +111,15 @@ export interface Task {
   repeatCount: number | null;
   spawnedTaskId: string | null;
   parentTaskId: string | null;
+  /** Column on the board, by id. */
+  status: string;
+  /** Section of its class, by id. */
+  section: string;
+  labels: string[];
+  /** The day it was picked for My Day, as YYYY-MM-DD. */
+  myDay: string | null;
+  /** Chosen order, highest on top. */
+  order: number;
   subtasks?: Task[];
   deletedAt: string | null;
   createdAt: string;
@@ -131,6 +141,11 @@ export type TaskPatch = Partial<
     | "repeatEnd"
     | "repeatUntil"
     | "repeatCount"
+    | "status"
+    | "section"
+    | "labels"
+    | "myDay"
+    | "order"
   >
 >;
 
@@ -142,14 +157,27 @@ export interface NewTask extends Omit<TaskPatch, "dueAt" | "done"> {
 
 export type TaskResult = Task & { spawnedTask?: Task; rolledBackTaskId?: string };
 
-export interface TaskClasses {
+export interface Named {
+  id: string;
+  name: string;
+}
+export interface Column extends Named {
+  /** More cards than this is too many at once. */
+  limit?: number;
+}
+export interface Label extends Named {
+  color: string;
+}
+/** How a person has arranged their tasks. Tasks refer to all of it by id, so renaming touches none of them. */
+export interface TaskSetup {
+  columns: Column[];
+  labels: Label[];
+  /** By class. The tasks without one are under "". */
+  lists: Record<string, { color?: string; sections?: Named[] }>;
+}
+export interface TaskClasses extends TaskSetup {
   classes: string[];
   defaultClass: string;
-}
-
-export interface GraphData {
-  nodes: { id: string; title: string; sectionId: string; updatedAt: string }[];
-  edges: { source: string; target: string }[];
 }
 
 export interface TrashedPage extends PageMeta {

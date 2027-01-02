@@ -7,7 +7,7 @@ import type { Notebook, Page, PageMeta } from "@/lib/types";
 // without a connection. Nothing of a locked section is ever kept.
 
 const NAME = "hollow";
-const LISTS = ["notebooks", "recent-pages", "quicknotes", "tasks", "task-classes", "backlinks", "outlinks", "graph"];
+const LISTS = ["notebooks", "recent-pages", "quicknotes", "tasks", "task-classes", "backlinks", "outlinks"];
 /** How many pages are fetched ahead, the latest first. */
 const AHEAD = 50;
 const SOON = 10_000;
@@ -34,8 +34,10 @@ let db: IDBDatabase | undefined;
 async function use<T>(store: Store, mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>) {
   try {
     if (!db) {
-      const request = indexedDB.open(NAME, 1);
+      const request = indexedDB.open(NAME, 2);
       request.onupgradeneeded = () => {
+        // What an older version kept lacks fields of this one. The server has all of it.
+        for (const store of [...request.result.objectStoreNames]) request.result.deleteObjectStore(store);
         request.result.createObjectStore("lists");
         request.result.createObjectStore("pages");
       };

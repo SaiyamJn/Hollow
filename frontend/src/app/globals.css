@@ -8,39 +8,50 @@
  */
 :root {
   color-scheme: light;
-  --frame: #e3e5e6;
-  --opening: #fafbfb;
+  --frame: #dcf0e5;
+  --opening: #f5fcf8;
   --raised: #ffffff;
-  --well: rgb(16 18 20 / 0.04);
-  --well-strong: rgb(16 18 20 / 0.08);
-  --line: rgb(16 18 20 / 0.1);
-  --line-strong: rgb(16 18 20 / 0.2);
-  --ink: #121315;
-  --ink-2: #55595f;
-  --ink-3: #6b7076;
+  --well: rgb(10 96 64 / 0.055);
+  --well-strong: rgb(10 96 64 / 0.11);
+  --line: rgb(10 96 64 / 0.16);
+  --line-strong: rgb(10 96 64 / 0.32);
+  --ink: #0f2a1f;
+  --ink-2: #3f6353;
+  --ink-3: #517262;
   --accent: #0cb879;
-  --accent-ink: #087f55;
+  --accent-ink: #077a51;
+  --accent-soft: rgb(12 184 121 / 0.16);
   --on-accent: #04160f;
-  --glow: rgb(12 184 121 / 0.14);
+  --glow: rgb(12 184 121 / 0.18);
   --danger: #c8323c;
   --danger-wash: rgb(200 50 60 / 0.1);
-  --scrim: rgb(20 22 24 / 0.34);
-  --carve: inset 0 1px 2px rgb(16 18 20 / 0.14), inset 0 18px 28px -24px rgb(16 18 20 / 0.28),
+  --scrim: rgb(9 36 25 / 0.36);
+  --carve: inset 0 0 0 1px rgb(10 96 64 / 0.1), inset 0 1px 2px rgb(10 60 40 / 0.12),
     0 1px 0 rgb(255 255 255 / 0.9);
-  --raise: 0 0 0 1px rgb(16 18 20 / 0.07), 0 24px 60px -16px rgb(16 18 20 / 0.28),
-    0 6px 16px -8px rgb(16 18 20 / 0.18);
-  --lift: 0 0 0 1px rgb(16 18 20 / 0.08), 0 1px 2px rgb(16 18 20 / 0.06);
+  --raise: 0 0 0 1px rgb(10 96 64 / 0.13), 0 24px 60px -16px rgb(8 70 46 / 0.32),
+    0 6px 16px -8px rgb(8 70 46 / 0.18);
+  --lift: 0 0 0 1px rgb(10 96 64 / 0.13), 0 1px 2px rgb(10 60 40 / 0.07);
 
   --focus-critical: #f43f5e;
   --focus-steady: #0284c7;
   --focus-swift: #f59e0b;
   --focus-quiet: #8b5cf6;
 
+  /* Quick notes and labels: the paper, and a stronger shade of it. */
+  --yellow: #ffe27a; --yellow-strong: #b98900;
+  --orange: #ffc78a; --orange-strong: #cf6a10;
+  --red: #ffaca8; --red-strong: #d63d45;
+  --pink: #ffb8dd; --pink-strong: #cc3a8c;
+  --purple: #d5bfff; --purple-strong: #7c4de0;
+  --blue: #a5d5ff; --blue-strong: #1f7fd0;
+  --teal: #93e6df; --teal-strong: #0e8a88;
+  --green: #a3ebb4; --green-strong: #22934a;
+
   --font-ui: "Sora", "Sora Fallback", ui-sans-serif, system-ui, sans-serif;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  /* Height of the fixed bars on small screens */
+  /* The bar on top, and the room the dock takes at the bottom */
   --topbar: 3.25rem;
-  --tabbar: calc(3.75rem + var(--inset-bottom));
+  --tabbar: calc(4.5rem + var(--inset-bottom));
   /* Room for the phone's own bars. The phone app measures and sets these itself. */
   --inset-top: env(safe-area-inset-top);
   --inset-bottom: env(safe-area-inset-bottom);
@@ -48,33 +59,42 @@
 
 .dark {
   color-scheme: dark;
-  --frame: #17181a;
-  --opening: #0d0e0f;
-  --raised: #1d1e21;
-  --well: rgb(255 255 255 / 0.045);
-  --well-strong: rgb(255 255 255 / 0.09);
-  --line: rgb(255 255 255 / 0.085);
-  --line-strong: rgb(255 255 255 / 0.18);
-  --ink: #f1f2f3;
-  --ink-2: #a3a6ac;
-  --ink-3: #85898f;
+  --frame: #0a0f0e;
+  --opening: #0d1412;
+  --raised: #15201c;
+  --well: rgb(160 245 212 / 0.05);
+  --well-strong: rgb(160 245 212 / 0.1);
+  --line: rgb(148 235 200 / 0.13);
+  --line-strong: rgb(148 235 200 / 0.28);
+  --ink: #f2faf6;
+  --ink-2: #a2c4b7;
+  --ink-3: #84a599;
   --accent: #5ee9b5;
   --accent-ink: #5ee9b5;
+  --accent-soft: rgb(94 233 181 / 0.17);
   --on-accent: #04160f;
-  --glow: rgb(94 233 181 / 0.12);
+  --glow: rgb(94 233 181 / 0.14);
   --danger: #ff6b72;
   --danger-wash: rgb(255 107 114 / 0.12);
   --scrim: rgb(0 0 0 / 0.6);
-  --carve: inset 0 1px 0 rgb(0 0 0 / 0.6), inset 0 18px 30px -24px rgb(0 0 0 / 0.95),
-    0 1px 0 rgb(255 255 255 / 0.055);
-  --raise: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 0 0 1px rgb(255 255 255 / 0.08),
-    0 24px 60px -12px rgb(0 0 0 / 0.65), 0 8px 20px -8px rgb(0 0 0 / 0.5);
-  --lift: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 0 0 1px rgb(255 255 255 / 0.07);
+  --carve: inset 0 0 0 1px rgb(148 235 200 / 0.1), inset 0 1px 0 rgb(0 0 0 / 0.5);
+  --raise: inset 0 1px 0 rgb(200 255 232 / 0.07), 0 0 0 1px rgb(148 235 200 / 0.16),
+    0 24px 60px -12px rgb(0 0 0 / 0.7), 0 8px 20px -8px rgb(0 0 0 / 0.5);
+  --lift: inset 0 1px 0 rgb(200 255 232 / 0.05), 0 0 0 1px rgb(148 235 200 / 0.13);
 
   --focus-critical: #ff4d6d;
   --focus-steady: #38bdf8;
   --focus-swift: #fbbf24;
   --focus-quiet: #a78bfa;
+
+  --yellow: #5e4a0a; --yellow-strong: #f7cb45;
+  --orange: #6b3a0c; --orange-strong: #ff9f4a;
+  --red: #6c232a; --red-strong: #ff7077;
+  --pink: #65214b; --pink-strong: #ff7cc0;
+  --purple: #442a7d; --purple-strong: #ac8bff;
+  --blue: #124878; --blue-strong: #57b1ff;
+  --teal: #0a5452; --teal-strong: #38d4cc;
+  --green: #175a2f; --green-strong: #5cda80;
 }
 
 html[data-font="rethink"] { --font-ui: "Rethink Sans", "Rethink Sans Fallback", ui-sans-serif, system-ui, sans-serif; }
@@ -97,15 +117,11 @@ html[data-font="system"] { --font-ui: ui-sans-serif, system-ui, -apple-system, "
   --color-ink-3: var(--ink-3);
   --color-accent: var(--accent);
   --color-accent-ink: var(--accent-ink);
+  --color-accent-soft: var(--accent-soft);
   --color-on-accent: var(--on-accent);
   --color-glow: var(--glow);
   --color-danger: var(--danger);
   --color-danger-wash: var(--danger-wash);
-  --color-note-yellow: #e5b21a;
-  --color-note-green: #2fb67c;
-  --color-note-blue: #3b9ee0;
-  --color-note-red: #ef5f6b;
-  --color-note-purple: #9a75f0;
   --color-scrim: var(--scrim);
 
   --shadow-carve: var(--carve);
@@ -117,7 +133,7 @@ html[data-font="system"] { --font-ui: ui-sans-serif, system-ui, -apple-system, "
 
   --radius-opening: 22px;
   --radius-card: 14px;
-  --radius-control: 10px;
+  --radius-control: 12px;
 
   --text-2xs: 0.6875rem;
   --text-2xs--line-height: 1rem;
@@ -139,6 +155,7 @@ html[data-font="system"] { --font-ui: ui-sans-serif, system-ui, -apple-system, "
 @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 @keyframes pop { from { opacity: 0; transform: scale(0.97); } }
 @keyframes sheet { from { transform: translateY(100%); } }
+@keyframes slide { from { opacity: 0; transform: translateX(24px); } }
 @keyframes core { 50% { transform: scale(0.45); opacity: 0.55; } }
 @keyframes shimmer { 50% { opacity: 0.45; } }
 
@@ -180,8 +197,38 @@ html[data-font="system"] { --font-ui: ui-sans-serif, system-ui, -apple-system, "
   }
 }
 
-/* Quick notes: a wash of colour over the raised surface. */
-@utility tint-* { background-color: color-mix(in oklab, --value(--color-note-*) 15%, var(--raised)); }
+/* Coloured paper. `--paper` and `--shade` come from data-color. */
+:is([data-color="gray"], .c-gray) { --paper: initial; --shade: initial; }
+:is([data-color="yellow"], .c-yellow) { --paper: var(--yellow); --shade: var(--yellow-strong); }
+:is([data-color="orange"], .c-orange) { --paper: var(--orange); --shade: var(--orange-strong); }
+:is([data-color="red"], .c-red) { --paper: var(--red); --shade: var(--red-strong); }
+:is([data-color="pink"], .c-pink) { --paper: var(--pink); --shade: var(--pink-strong); }
+:is([data-color="purple"], .c-purple) { --paper: var(--purple); --shade: var(--purple-strong); }
+:is([data-color="blue"], .c-blue) { --paper: var(--blue); --shade: var(--blue-strong); }
+:is([data-color="teal"], .c-teal) { --paper: var(--teal); --shade: var(--teal-strong); }
+:is([data-color="green"], .c-green) { --paper: var(--green); --shade: var(--green-strong); }
+/* Text and lines on it lean on the ink, as the greys of the app would get lost. */
+@utility paper {
+  background-color: var(--paper, var(--raised));
+  --line: color-mix(in srgb, var(--ink) 16%, transparent);
+  --line-strong: color-mix(in srgb, var(--ink) 32%, transparent);
+  --well: color-mix(in srgb, var(--ink) 7%, transparent);
+  --well-strong: color-mix(in srgb, var(--ink) 14%, transparent);
+  --ink-2: color-mix(in srgb, var(--ink) 86%, var(--paper, var(--raised)));
+  --ink-3: color-mix(in srgb, var(--ink) 72%, var(--paper, var(--raised)));
+}
+/* A label, in its colour. */
+@utility tag {
+  background-color: color-mix(in oklab, var(--shade, var(--ink-3)) 18%, transparent);
+  color: color-mix(in oklab, var(--shade, var(--ink-3)) 62%, var(--ink));
+}
+/* Bars that float over the content. */
+@utility glass {
+  background-color: color-mix(in srgb, var(--raised) 74%, transparent);
+  backdrop-filter: blur(20px) saturate(1.5);
+}
+/* Mint light falling in from the top. */
+@utility glowing { background-image: radial-gradient(ellipse 72% 30rem at 50% -9rem, var(--glow), transparent 72%); }
 @utility tabular { font-variant-numeric: tabular-nums; }
 @utility no-scrollbar {
   scrollbar-width: none;
@@ -201,6 +248,33 @@ html[data-font="system"] { --font-ui: ui-sans-serif, system-ui, -apple-system, "
 /* Fades the end of a scrolling list instead of cutting it. */
 @utility fade-bottom { mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
 
+/* The dock: its light slides to where you are. Every width moves at the same pace, so they stay together. */
+.dock { --cell: 2.875rem; --open: calc(var(--word) + 4.25rem); --swing: 420ms cubic-bezier(0.34, 1.3, 0.5, 1); }
+@media (width < 40rem) { .dock { --cell: 2.625rem; --open: calc(var(--short) + 3.9rem); } }
+@media (max-width: 24.25rem) { .dock { --cell: 2.375rem; } }
+@media (max-width: 21.5rem) { .dock { --cell: 2.5rem; --open: 2.5rem; } }
+.dock-item { width: var(--cell); transition: width var(--swing), color 200ms; }
+.dock-item[aria-current] { width: var(--open); }
+.dock-item > .dock-name { opacity: 0; transition: opacity 200ms; }
+.dock-item[aria-current] > .dock-name { opacity: 1; }
+@media (max-width: 21.5rem) { .dock-item > .dock-name { display: none; } }
+.dock-light {
+  width: var(--open);
+  transform: translateX(calc(var(--cell) * var(--at)));
+  transition: transform var(--swing), opacity 200ms;
+}
+.dock-tip {
+  position: absolute;
+  bottom: calc(100% + 0.9rem);
+  left: 50%;
+  translate: -50% 4px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms, translate 250ms var(--ease);
+}
+:is(a, button):is(:hover, :focus-visible) > .dock-tip { opacity: 1; translate: -50% 0; }
+@media (hover: none) { .dock-tip { display: none; } }
+
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after {
     animation-duration: 1ms !important;
@@ -216,3 +290,5 @@ html[data-font="system"] { --font-ui: ui-sans-serif, system-ui, -apple-system, "
 
 /* Notifications bring their own font along. */
 html [data-sonner-toaster] { font-family: inherit; }
+/* Above the dock, which is in the middle of what the sidebar leaves. */
+@media (min-width: 64rem) { body:has([data-sidebar]) [data-sonner-toaster][data-x-position="center"] { left: calc(50% + 8rem); } }

@@ -9,7 +9,7 @@ import { endSession } from "@/lib/session";
 import { getSocket } from "@/lib/socket";
 import { resumeTaskChanges, TASKS } from "@/lib/useTasks";
 
-const LIBRARY = [keys.notebooks, keys.recent, keys.trash, ["graph"], ["backlinks"], ["outlinks"]];
+const LIBRARY = [keys.notebooks, keys.recent, keys.trash, ["backlinks"], ["outlinks"]];
 const TASK_DATA = [keys.tasks, keys.classes, keys.trash];
 
 /** Keeps this tab in step with the person's other devices. */

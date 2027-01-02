@@ -33,7 +33,7 @@ import { dropUnsent, load, pageEntries, PLACE, read, SERVER, session, set, setSe
 void SplashScreen.preventAutoHideAsync();
 SplashScreen.setOptions({ fade: true, duration: 200 });
 
-const FRAME = { light: "#e3e5e6", dark: "#17181a" };
+const FRAME = { light: "#dcf0e5", dark: "#0a0f0e" };
 /** Coming back sooner than this continues on the screen that was open. */
 const A_WHILE = 60 * 60_000;
 

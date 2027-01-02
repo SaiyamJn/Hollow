@@ -64,7 +64,7 @@ const html = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#e3e5e6">
+<meta name="theme-color" content="#dcf0e5">
 <title>Hollow</title>
 <style>${output(".css")}</style>
 </head>

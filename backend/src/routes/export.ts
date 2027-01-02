@@ -2,6 +2,7 @@ import { Router } from "express";
 import { prisma } from "../lib/prisma";
 import { unsealAtRest } from "../lib/encryption";
 import { publicNote } from "./quicknotes";
+import { getUserPreferences, readSetup } from "./tasks";
 
 const router = Router();
 
@@ -33,6 +34,8 @@ router.get("/export", async (req, res) => {
     prisma.quickNote.findMany({ where: mine, orderBy: { createdAt: "asc" } }),
     prisma.task.findMany({ where: mine, orderBy: { createdAt: "asc" } }),
   ]);
+  const setup = readSetup(await getUserPreferences(req.userId));
+  const name = (list: { id: string; name: string }[] | undefined, id: string) => list?.find((x) => x.id === id)?.name;
 
   const readBlocks = (content: string) => {
     const plain = unsealAtRest(content);
@@ -62,9 +65,10 @@ router.get("/export", async (req, res) => {
         })),
       })),
     })),
-    quickNotes: notes.map(publicNote).map(({ title, content, kind, items, pinned, archived, createdAt }) => ({
+    quickNotes: notes.map(publicNote).map(({ title, content, kind, items, labels, pinned, archived, createdAt }) => ({
       title,
       ...(kind === "list" ? { items } : { content }),
+      labels,
       pinned,
       archived,
       createdAt,
@@ -75,6 +79,9 @@ router.get("/export", async (req, res) => {
       title: unsealAtRest(t.title),
       description: unsealAtRest(t.description),
       class: t.group,
+      section: name(setup.lists[t.group]?.sections, t.section),
+      labels: t.labels.flatMap((id) => name(setup.labels, id) ?? []),
+      column: t.done ? undefined : (name(setup.columns, t.status) ?? setup.columns[0].name),
       focus: t.focus,
       starred: t.starred,
       done: t.done,

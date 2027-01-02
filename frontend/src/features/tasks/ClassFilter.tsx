@@ -13,7 +13,12 @@ export function useClassFilter() {
 }
 
 /** Narrow a screen down to one class. */
-export function ClassFilter({ classes, group, setGroup, children }: ReturnType<typeof useClassFilter> & { children?: ReactNode }) {
+export function ClassFilter({
+  classes,
+  group,
+  setGroup,
+  children,
+}: ReturnType<typeof useClassFilter> & { children?: ReactNode }) {
   return (
     <div role="group" aria-label="Class" className="flex flex-wrap items-center gap-1">
       {classes.length > 0 && (
@@ -41,7 +46,7 @@ function FilterChip({ active, onClick, children }: { active: boolean; onClick: (
       onClick={onClick}
       className={clsx(
         "h-8 rounded-[9px] px-3 text-[0.8125rem] font-medium transition-colors pointer-coarse:h-9",
-        active ? "bg-well-strong text-ink" : "text-ink-2 hover:bg-well hover:text-ink"
+        active ? "bg-well-strong text-ink" : "text-ink-2 hover:bg-well hover:text-ink",
       )}
     >
       {children}

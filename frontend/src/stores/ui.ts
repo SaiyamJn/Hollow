@@ -14,8 +14,15 @@ interface UiState {
   searchOpen: boolean;
   /** What to look for when search opens. */
   searchFor: string;
+  createOpen: boolean;
+  helpOpen: boolean;
   taskDialog: TaskDialogState;
   taskLayout: "list" | "matrix" | "board";
+  /** What the list is divided by. "auto" is dates, or the sections inside a class. */
+  taskGroups: "auto" | "date" | "class" | "focus" | "none";
+  /** Rows across the board. */
+  taskLanes: "none" | "class" | "focus" | "section";
+  noteView: "grid" | "list";
   calendarView: "month" | "week" | "agenda";
   set: (patch: Partial<Omit<UiState, "set" | "toggleExpanded">>) => void;
   toggleExpanded: (id: string, open?: boolean) => void;
@@ -29,12 +36,26 @@ export const useUi = create<UiState>()(
       focusMode: false,
       searchOpen: false,
       searchFor: "",
+      createOpen: false,
+      helpOpen: false,
       taskDialog: null,
       taskLayout: "list",
+      taskGroups: "auto",
+      taskLanes: "none",
+      noteView: "grid",
       calendarView: "month",
       set: (patch) => set(patch),
       toggleExpanded: (id, open) => set((s) => ({ expanded: { ...s.expanded, [id]: open ?? !s.expanded[id] } })),
     }),
-    { name: "hollow-ui", partialize: ({ sidebarOpen, expanded, taskLayout, calendarView }) => ({ sidebarOpen, expanded, taskLayout, calendarView }) }
+    { name: "hollow-ui", partialize: ({ sidebarOpen, expanded, taskLayout, taskGroups, taskLanes, noteView, calendarView }) => ({
+        sidebarOpen,
+        expanded,
+        taskLayout,
+        taskGroups,
+        taskLanes,
+        noteView,
+        calendarView,
+      }),
+    }
   )
 );

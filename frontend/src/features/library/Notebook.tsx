@@ -1,10 +1,10 @@
 "use client";
 
 import clsx from "clsx";
-import { ChevronRight, Ellipsis, Lock, Plus, Waypoints } from "lucide-react";
+import { ChevronRight, Ellipsis, Lock, Plus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Button, buttonClass, IconButton } from "@/components/ui/Button";
+import { Button, IconButton } from "@/components/ui/Button";
 import { Link } from "@/components/ui/Link";
 import { Menu, RightClick } from "@/components/ui/Menu";
 import { Grip, Sortable } from "@/components/ui/Sortable";
@@ -13,7 +13,8 @@ import { Heading, Screen } from "@/features/shell/Screen";
 import { errorText, reorderPages, reorderSections } from "@/lib/api";
 import { ago, pageTitle } from "@/lib/dates";
 import { keys, queryClient } from "@/lib/query";
-import { mapPath, pagePath } from "@/lib/routes";
+import { useItemKeys } from "@/lib/itemKeys";
+import { pagePath } from "@/lib/routes";
 import type { Notebook as NotebookData, Section } from "@/lib/types";
 import { useUnlock } from "@/stores/unlock";
 import {
@@ -24,6 +25,8 @@ import {
   plural,
   sectionMenu,
   sectionSealed,
+  trashPage,
+  trashSection,
   unlockWith,
 } from "./actions";
 import { library, NotebookActions, NotebookGate } from "./NotebookGate";
@@ -41,15 +44,21 @@ export default function Notebook() {
 }
 
 function Sections({ notebook }: { notebook: NotebookData }) {
+  useItemKeys({
+    delete: (id) => {
+      for (const section of notebook.sections) {
+        if (section.id === id) return void trashSection(section);
+        const page = section.pages.find((p) => p.id === id);
+        if (page) return void trashPage(page, section);
+      }
+    },
+  });
   return (
     <Screen title={notebook.title} crumbs={library} quiet width="narrow" actions={<NotebookActions notebook={notebook} />}>
       <Heading
         sub={`${plural(notebook.sections.length, "section")}, ${plural(pageCount(notebook), "page")}`}
         aside={
           <>
-            <Link href={mapPath(notebook.id)} className={buttonClass("ghost")}>
-              <Waypoints size={16} /> Map
-            </Link>
             <Button icon={<Plus size={16} />} onClick={() => void newSection(notebook)}>
               New section
             </Button>
@@ -94,11 +103,12 @@ function SectionBlock({ section }: { section: Section }) {
   return (
     <section aria-label={section.title} className="rounded-card">
       <RightClick items={menu}>
-        <header className="group/item -mx-2.5 flex items-center gap-1 rounded-[12px] pr-2 transition-colors hover:bg-well">
+        <header data-aim className="group/item -mx-2.5 flex items-center gap-1 rounded-[12px] pr-2 transition-colors hover:bg-well">
           <Grip label={section.title} className="-ml-3 max-sm:hidden" />
           <button
             type="button"
             aria-expanded={open}
+            data-item={section.id}
             onClick={() => {
               if (sealed) void unlockWith("sections", section);
               else setFolded(!folded);
@@ -160,6 +170,7 @@ function SectionBlock({ section }: { section: Section }) {
                     <Grip label={page.title} className="-ml-3 max-sm:hidden" />
                     <Link
                       href={pagePath({ id: page.id, sectionId: section.id, notebookId: section.notebookId })}
+                      data-item={page.id}
                       className="flex h-11 min-w-0 flex-1 items-center gap-3 rounded-[12px] max-sm:pl-2.5"
                     >
                       <span aria-hidden className="size-1.5 shrink-0 rounded-[2px] bg-ink-3/40 transition-colors group-hover/item:bg-accent" />

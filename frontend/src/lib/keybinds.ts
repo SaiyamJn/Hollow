@@ -14,11 +14,19 @@ export const SHORTCUTS = [
   { id: "notebooks", label: "Go to Notebooks", combo: { key: "2", mod: true } },
   { id: "quickNotes", label: "Go to Quick notes", combo: { key: "3", mod: true } },
   { id: "tasks", label: "Go to Tasks", combo: { key: "4", mod: true } },
-  { id: "graph", label: "Go to Map", combo: { key: "5", mod: true } },
+  { id: "calendar", label: "Go to Calendar", combo: { key: "5", mod: true } },
   { id: "daily", label: "Open today's journal", combo: { key: "d", mod: true } },
   { id: "settings", label: "Open Settings", combo: { key: ",", mod: true } },
   { id: "focus", label: "Focus mode", combo: { key: "\\", mod: true } },
   { id: "theme", label: "Switch light and dark", combo: { key: "l", mod: true, shift: true } },
+  { id: "escape", label: "Close, or go back in notebooks", combo: { key: "escape" } },
+  { id: "create", label: "Create something", combo: { key: "c" } },
+  { id: "newTask", label: "New task", combo: { key: "n" } },
+  { id: "newNote", label: "New quick note", combo: { key: "n", shift: true } },
+  { id: "newList", label: "New checklist", combo: { key: "l", shift: true } },
+  { id: "newPage", label: "New page", combo: { key: "p", shift: true } },
+  { id: "sidebar", label: "Show or hide the sidebar", combo: { key: "[" } },
+  { id: "help", label: "All shortcuts", combo: { key: "?" } },
 ] as const satisfies readonly { id: string; label: string; combo: KeyCombo }[];
 
 export type ShortcutId = (typeof SHORTCUTS)[number]["id"];
@@ -29,8 +37,10 @@ const defaults = Object.fromEntries(SHORTCUTS.map((s) => [s.id, s.combo])) as Bi
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 const normalize = (key: string) => (key === " " ? "space" : key.toLowerCase());
+/** Whether "?" or "[" needs Shift depends on the keyboard, so for signs it doesn't count. */
+const shiftCounts = ({ key }: KeyCombo) => key.length > 1 || /[\p{L}\d]/u.test(key);
 const same = (a: KeyCombo, b: KeyCombo) =>
-  a.key === b.key && !!a.mod === !!b.mod && !!a.shift === !!b.shift && !!a.alt === !!b.alt;
+  a.key === b.key && !!a.mod === !!b.mod && !!a.alt === !!b.alt && (!shiftCounts(a) || !!a.shift === !!b.shift);
 
 /** The combination in a key event, or null while only modifiers are down. */
 export function comboFrom(e: KeyboardEvent): KeyCombo | null {
@@ -41,6 +51,7 @@ export function comboFrom(e: KeyboardEvent): KeyCombo | null {
 
 const NAMES: Record<string, string> = {
   space: "Space",
+  escape: "Esc",
   arrowup: "↑",
   arrowdown: "↓",
   arrowleft: "←",
@@ -95,6 +106,16 @@ export function shortcutFor(e: KeyboardEvent): ShortcutId | null {
   const { binds } = useKeybinds.getState();
   return SHORTCUTS.find((s) => same(binds[s.id], combo))?.id ?? null;
 }
+
+/** The editor takes every Esc for itself. It needs it only to close its menus and to let go of a selection. */
+export const editorNeedsEscape = () =>
+  !!document.querySelector(".bn-suggestion-menu, .bn-grid-suggestion-menu") || !getSelection()?.isCollapsed;
+
+/** True while a dialog, a menu or something being dragged has the keyboard. */
+export const isBusy = () =>
+  !!document.querySelector('[role="dialog"]:not([data-aside]), [role="alertdialog"], [role="menu"]') ||
+  !!document.body.dataset.recordingKeybind ||
+  !!document.body.dataset.dragging;
 
 /** True while a key press would edit text. */
 export function isTyping(target: EventTarget | null) {

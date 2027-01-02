@@ -14,6 +14,7 @@ import { discardNote, editNote, isBlank, noteName, trashNotes } from "@/lib/note
 import type { QuickNote } from "@/lib/types";
 import { Checklist } from "./Checklist";
 import { ColorPicker, noteSurface } from "./look";
+import { LabelField } from "./labels";
 import { archiveNotes, noteMenu } from "./NoteCard";
 
 interface NoteEditorProps {
@@ -121,6 +122,11 @@ export function NoteEditor({ note, open, isNew, onClose }: NoteEditorProps) {
         </IconButton>
       </div>
       <div className="mt-3">
+        {note.labels.length > 0 && (
+          <div className="mb-3">
+            <LabelField value={note.labels} onChange={(labels) => editNote(note, { labels })} />
+          </div>
+        )}
         {note.kind === "list" ? (
           <Checklist items={note.items ?? []} onChange={(items) => write({ items })} autoFocus={isNew && open} />
         ) : (

@@ -63,8 +63,8 @@ const config = {
       {
         image: "./assets/splash-icon.png",
         imageWidth: 180,
-        backgroundColor: "#e3e5e6",
-        dark: { image: "./assets/splash-icon.png", backgroundColor: "#17181a" },
+        backgroundColor: "#dcf0e5",
+        dark: { image: "./assets/splash-icon.png", backgroundColor: "#0a0f0e" },
       },
     ],
     ["expo-notifications", { icon: "./assets/notification-icon.png", color: "#0cb879", defaultChannel: "reminders" }],

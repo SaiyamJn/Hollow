@@ -96,7 +96,7 @@ export function Checklist({
           }}
           className={clsx(
             "field-sizing-content min-w-0 flex-1 resize-none bg-transparent py-1.5 text-[0.9375rem] leading-relaxed outline-none",
-            item.done && "text-ink-3 line-through"
+            item.done && "text-ink-3 line-through",
           )}
         />
         {isNext ? null : (

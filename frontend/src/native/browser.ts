@@ -8,8 +8,8 @@ const { api, version } = boot;
 const server = new URL(api);
 let signedIn = !!boot.session.token;
 
-/** Screens of the tab bar. Back leads from each of them to the first, like in other apps. */
-const TABS = ["/", "/notebooks", "/tasks", "/calendar"];
+/** Screens of the dock. Back leads from each of them to the first, like in other apps. */
+const TABS = ["/", "/notebooks", "/quick-notes", "/calendar", "/tasks"];
 
 function after(before: string[], path: string) {
   if (!signedIn) return path.startsWith("/register") ? ["/login", path] : [path.startsWith("/login") ? path : "/login"];

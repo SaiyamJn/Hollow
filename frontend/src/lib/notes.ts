@@ -7,7 +7,7 @@ import { onFlush } from "./flush";
 import { keys, patchList, queryClient } from "./query";
 import type { QuickNote } from "./types";
 
-export const NOTE_COLORS = ["gray", "yellow", "green", "blue", "red", "purple"] as const;
+export const NOTE_COLORS = ["gray", "yellow", "orange", "red", "pink", "purple", "blue", "teal", "green"] as const;
 
 export const blankNote = (id: string, kind: QuickNote["kind"]): QuickNote => ({
   id,
@@ -18,6 +18,7 @@ export const blankNote = (id: string, kind: QuickNote["kind"]): QuickNote => ({
   color: "gray",
   pinned: false,
   archived: false,
+  labels: [],
   // Sits on top until the server has given it a place.
   sortOrder: Number.MAX_SAFE_INTEGER,
   deletedAt: null,

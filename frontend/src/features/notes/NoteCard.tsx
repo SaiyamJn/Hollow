@@ -1,16 +1,39 @@
 "use client";
 
 import clsx from "clsx";
-import { Archive, ArchiveRestore, Ellipsis, FileDown, Palette, Pin, PinOff, Printer, SquareCheck, Trash2 } from "lucide-react";
+import {
+  Archive,
+  ArchiveRestore,
+  Ellipsis,
+  FileDown,
+  ListTodo,
+  Palette,
+  Pin,
+  PinOff,
+  Printer,
+  SquareCheck,
+  Tag,
+  Trash2,
+} from "lucide-react";
 import type { ComponentProps } from "react";
 import { toast } from "sonner";
 import { IconButton } from "@/components/ui/Button";
 import { Check } from "@/components/ui/Check";
-import { Menu, RightClick, type MenuEntry } from "@/components/ui/Menu";
+import { Menu, Popover, RightClick, type MenuEntry } from "@/components/ui/Menu";
 import { downloadText, printHtml } from "@/lib/download";
 import { editNote, NOTE_COLORS, noteHtml, noteMarkdown, noteName, trashNotes } from "@/lib/notes";
 import type { QuickNote } from "@/lib/types";
-import { colorName, noteSurface, Swatch } from "./look";
+import { taskActions } from "@/lib/useTasks";
+import { labelEntries } from "./labels";
+import { ColorPicker, colorName, noteSurface, Swatch } from "./look";
+
+/** A note that turned into something to do. The note stays. */
+function makeTask(note: QuickNote) {
+  const title = noteName(note);
+  const text = note.kind === "list" ? noteMarkdown({ ...note, title: "" }).trim() : note.content.trim();
+  taskActions.add({ title: title.slice(0, 300), description: text === title ? "" : text });
+  toast("Added to your tasks", { description: title });
+}
 
 export function archiveNotes(notes: QuickNote[], archived: boolean) {
   for (const n of notes) editNote(n, { archived });
@@ -40,6 +63,8 @@ export const noteMenu = (
       onSelect: () => editNote(note, { color }),
     })),
   },
+  { label: "Labels", icon: <Tag />, items: labelEntries(note.labels, (labels) => editNote(note, { labels })) },
+  { label: "Make it a task", icon: <ListTodo />, onSelect: () => makeTask(note) },
   onSelect && { label: "Select", icon: <SquareCheck />, onSelect },
   {
     label: note.archived ? "Take out of the archive" : "Archive",
@@ -87,7 +112,8 @@ export function NoteCard({
     <RightClick items={menu} longPress={false}>
       <article
         className={clsx(
-          "group/note relative min-h-14 rounded-card px-4 py-3.5 shadow-lift transition-shadow duration-200 select-none hover:shadow-raise",
+          "group/note relative min-h-16 rounded-[18px] px-4 pt-3.5 pb-3.5 shadow-lift transition-shadow duration-200 select-none hover:shadow-raise",
+          "has-[[data-note]:focus-visible]:ring-2 has-[[data-note]:focus-visible]:ring-accent has-[[data-note]:focus-visible]:ring-offset-2 has-[[data-note]:focus-visible]:ring-offset-opening",
           noteSurface(note.color),
           selected && "ring-2 ring-accent",
         )}
@@ -101,10 +127,10 @@ export function NoteCard({
           aria-pressed={selecting ? selected : undefined}
           onClick={selecting ? onSelect : onOpen}
           onKeyDown={(e) => {
-            if (e.key === "Delete" || e.key === "Backspace") void trashNotes([note]);
-            else listeners?.onKeyDown?.(e);
+            listeners?.onKeyDown?.(e);
           }}
-          className="absolute inset-0 rounded-card [-webkit-touch-callout:none]"
+          data-note={note.id}
+          className="absolute inset-0 rounded-[18px] outline-none [-webkit-touch-callout:none]"
         />
         {/* On touch screens the menu button is always there, so the first line leaves room for it. */}
         <div className="pointer-events-none relative pointer-coarse:[&>*:first-child]:pr-6">
@@ -146,6 +172,18 @@ export function NoteCard({
               {items.length > SHOWN && <li className="pl-6.5 text-xs text-ink-3">{items.length - SHOWN} more</li>}
             </ul>
           )}
+          {note.labels.length > 0 && (
+            <ul aria-label="Labels" className="mt-3 flex flex-wrap gap-1">
+              {note.labels.map((name) => (
+                <li
+                  key={name}
+                  className="max-w-full truncate rounded-full bg-well-strong px-2 py-0.5 text-[0.6875rem] font-medium text-ink-2"
+                >
+                  {name}
+                </li>
+              ))}
+            </ul>
+          )}
           {!title && !text && !items.length && (
             <p className="text-sm text-ink-3">{note.kind === "list" ? "Empty list" : "Empty note"}</p>
           )}
@@ -164,23 +202,52 @@ export function NoteCard({
               )}
             />
             {!selecting && (
-              <Menu
-                label={`${name} actions`}
-                items={menu}
-                trigger={
-                  <IconButton
-                    label="More"
-                    size="sm"
-                    className={clsx(
-                      "absolute! top-1.5 right-1.5 opacity-0 group-hover/note:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100",
-                      "pointer-coarse:opacity-60",
-                      noteSurface(note.color),
-                    )}
-                  >
-                    <Ellipsis />
-                  </IconButton>
-                }
-              />
+              // One click for what is done most. Touch screens only get the menu.
+              <div
+                className={clsx(
+                  "absolute top-1.5 right-1.5 flex rounded-full opacity-0 transition-opacity group-hover/note:opacity-100 focus-within:opacity-100 has-data-[state=open]:opacity-100 pointer-coarse:opacity-70",
+                  noteSurface(note.color),
+                )}
+              >
+                <IconButton
+                  label={note.pinned ? "Unpin" : "Pin to the top"}
+                  size="sm"
+                  onClick={() => editNote(note, { pinned: !note.pinned })}
+                  className="pointer-coarse:hidden"
+                >
+                  <Pin fill={note.pinned ? "currentColor" : "none"} />
+                </IconButton>
+                <Popover
+                  label="Colour"
+                  side="top"
+                  align="center"
+                  className="p-1.5!"
+                  trigger={
+                    <IconButton label="Colour" size="sm" className="pointer-coarse:hidden">
+                      <Palette />
+                    </IconButton>
+                  }
+                >
+                  <ColorPicker value={note.color} onPick={(color) => editNote(note, { color })} />
+                </Popover>
+                <IconButton
+                  label={note.archived ? "Take out of the archive" : "Archive"}
+                  size="sm"
+                  onClick={() => archiveNotes([note], !note.archived)}
+                  className="pointer-coarse:hidden"
+                >
+                  {note.archived ? <ArchiveRestore /> : <Archive />}
+                </IconButton>
+                <Menu
+                  label={`${name} actions`}
+                  items={menu}
+                  trigger={
+                    <IconButton label="More" size="sm">
+                      <Ellipsis />
+                    </IconButton>
+                  }
+                />
+              </div>
             )}
           </>
         )}

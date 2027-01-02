@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "Notebooks, tasks and a calendar in one quiet place, on a server you own.",
     start_url: "/",
     display: "standalone",
-    background_color: "#17181a",
-    theme_color: "#17181a",
+    background_color: "#0a0f0e",
+    theme_color: "#0a0f0e",
     icons: [
       { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
       { src: "/icon-512.png", sizes: "512x512", type: "image/png" },

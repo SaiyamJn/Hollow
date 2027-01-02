@@ -1,12 +1,12 @@
 "use client";
 
 import clsx from "clsx";
-import { CalendarDays, ChevronRight, House, Lock, PanelLeftClose, Plus, Search, SquareCheck, StickyNote } from "lucide-react";
+import { ChevronRight, Lock, PanelLeftClose, Plus, Search } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import { IconButton } from "@/components/ui/Button";
 import { Link } from "@/components/ui/Link";
 import { Mark } from "@/components/ui/Mark";
-import { Menu, RightClick, type MenuEntry } from "@/components/ui/Menu";
+import { RightClick, type MenuEntry } from "@/components/ui/Menu";
 import {
   newNotebook,
   newPage,
@@ -19,42 +19,31 @@ import {
   useNotebooks,
 } from "@/features/library/actions";
 import { pageTitle } from "@/lib/dates";
-import { useNow } from "@/lib/hooks";
 import { comboKeys, useKeybinds } from "@/lib/keybinds";
 import { notebookPath, pagePath, type Route } from "@/lib/routes";
-import { dueToday } from "@/lib/taskLists";
 import type { Notebook, Section } from "@/lib/types";
-import { useTasks } from "@/lib/useTasks";
 import { useUi } from "@/stores/ui";
 import { useUnlock } from "@/stores/unlock";
 import { AccountMenu } from "./AccountMenu";
 import { Connection } from "./Connection";
-import { newMenu } from "./newMenu";
+import { NoteRail } from "@/features/notes/NoteRail";
+import { TaskRail } from "@/features/tasks/TaskRail";
 
 const row =
   "group/row relative flex h-8 w-full items-center gap-2 rounded-[9px] pr-1.5 text-left text-[0.8438rem] transition-colors";
 const rest = "text-ink-2 hover:bg-well hover:text-ink";
-const current = "bg-well-strong text-ink";
+const current = "bg-accent-soft text-accent-ink";
 
 /** The light in the core: where you are. */
 const Here = () => <span aria-hidden className="absolute right-2.5 size-1.5 rounded-[2px] bg-accent" />;
 
+/** What belongs to the screen you are on: the lists, the labels or the notebooks. */
 export function Sidebar({ route }: { route: Route }) {
   const set = useUi((s) => s.set);
   const palette = useKeybinds((s) => s.binds.palette);
-  const { data: tasks } = useTasks();
-  const now = useNow();
-  const waiting = dueToday(tasks, now).length;
-
-  const nav: { screen: Route["screen"]; href: string; label: string; icon: ReactNode; count?: number }[] = [
-    { screen: "home", href: "/", label: "Home", icon: <House /> },
-    { screen: "tasks", href: "/tasks", label: "Tasks", icon: <SquareCheck />, count: waiting },
-    { screen: "calendar", href: "/calendar", label: "Calendar", icon: <CalendarDays /> },
-    { screen: "notes", href: "/quick-notes", label: "Quick notes", icon: <StickyNote /> },
-  ];
 
   return (
-    <aside className="flex w-66 shrink-0 flex-col pt-3">
+    <aside data-sidebar className="flex w-66 shrink-0 flex-col pt-3">
       <div className="flex items-center gap-2 pr-3 pl-4">
         <Link href="/" className="flex flex-1 items-center gap-2.5 rounded-control py-1">
           <Mark size={22} />
@@ -65,52 +54,19 @@ export function Sidebar({ route }: { route: Route }) {
         </IconButton>
       </div>
 
-      <div className="mt-4 flex gap-1.5 px-3">
+      <div className="mt-4 px-3">
         <button
           type="button"
           onClick={() => set({ searchOpen: true })}
-          className="flex h-9 flex-1 items-center gap-2.5 rounded-control bg-well px-2.5 text-[0.8438rem] text-ink-3 ring-1 ring-line transition-colors ring-inset hover:text-ink"
+          className="flex h-9.5 w-full items-center gap-2.5 rounded-full bg-well px-3.5 text-[0.8438rem] text-ink-3 ring-1 ring-line transition-colors ring-inset hover:text-ink"
         >
-          <Search size={15} />
-          <span className="flex-1 text-left">Search</span>
+          <Search size={15} className="text-accent-ink" />
+          <span className="flex-1 text-left">Search or jump to…</span>
           <kbd className="font-sans text-2xs">{comboKeys(palette).join(" ")}</kbd>
         </button>
-        <Menu
-          align="start"
-          label="Create"
-          items={newMenu()}
-          trigger={
-            <button
-              type="button"
-              aria-label="Create"
-              title="Create"
-              className="grid size-9 shrink-0 place-items-center rounded-control bg-ink text-opening transition-colors hover:bg-ink/85"
-            >
-              <Plus size={17} />
-            </button>
-          }
-        />
       </div>
 
-      <nav aria-label="Main" className="mt-4 space-y-0.5 px-3">
-        {nav.map(({ screen, href, label, icon, count }) => {
-          const active = route.screen === screen;
-          return (
-            <Link
-              key={screen}
-              href={href}
-              aria-current={active ? "page" : undefined}
-              className={clsx(row, "px-2.5 [&_svg]:size-4 [&_svg]:shrink-0", active ? current : rest)}
-            >
-              {icon}
-              <span className="flex-1">{label}</span>
-              {active ? <Here /> : !!count && <span className="tabular text-xs text-ink-3">{count}</span>}
-            </Link>
-          );
-        })}
-      </nav>
-
-      <Tree route={route} />
+      {route.screen === "tasks" ? <TaskRail /> : route.screen === "notes" ? <NoteRail /> : <Tree route={route} />}
       <Connection />
       <AccountMenu active={route.screen === "settings"} />
     </aside>
@@ -171,9 +127,7 @@ function Node({
   action?: ReactNode;
   children?: ReactNode;
 } & ({ href: string } | { onPress: () => void })) {
-  const text = (
-    <span className={clsx("min-w-0 flex-1 truncate text-left", depth === 0 && "font-medium text-ink")}>{label}</span>
-  );
+  const text = <span className={clsx("min-w-0 flex-1 truncate text-left", depth === 0 && "font-medium text-ink")}>{label}</span>;
   const textClass = "flex h-full min-w-0 flex-1 items-center rounded-[9px]";
   return (
     <li>
@@ -310,7 +264,11 @@ function PageNode({ title, href, active, menu }: { title: string; href: string; 
   return (
     <li ref={ref}>
       <RightClick items={menu}>
-        <Link href={href} aria-current={active ? "page" : undefined} className={clsx(row, "pr-6 pl-10.5", active ? current : rest)}>
+        <Link
+          href={href}
+          aria-current={active ? "page" : undefined}
+          className={clsx(row, "pr-6 pl-10.5", active ? current : rest)}
+        >
           <span className="truncate">{title}</span>
           {active && <Here />}
         </Link>

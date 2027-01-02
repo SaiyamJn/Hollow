@@ -5,7 +5,7 @@ import { Mark } from "./Mark";
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
 const VARIANT: Record<Variant, string> = {
-  primary: "bg-ink text-opening hover:bg-ink/85",
+  primary: "bg-accent text-on-accent hover:bg-accent/85",
   secondary: "bg-raised text-ink shadow-lift hover:bg-well-strong",
   ghost: "text-ink-2 hover:bg-well hover:text-ink",
   danger: "bg-danger-wash text-danger hover:bg-danger hover:text-opening",

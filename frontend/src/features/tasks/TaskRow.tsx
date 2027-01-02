@@ -1,29 +1,50 @@
 "use client";
 
 import clsx from "clsx";
-import { CalendarDays, CalendarOff, ChevronRight, Ellipsis, ListPlus, Pencil, Repeat2, Star, Sun, Sunrise, Tag, Target, Trash2 } from "lucide-react";
+import {
+  CalendarCheck2,
+  CalendarDays,
+  CalendarOff,
+  ChevronRight,
+  Columns3,
+  Ellipsis,
+  FolderOpen,
+  ListPlus,
+  Pencil,
+  Repeat2,
+  Rows3,
+  Star,
+  Sun,
+  Sunrise,
+  Tag,
+  Target,
+  Trash2,
+} from "lucide-react";
 import { useState } from "react";
 import { IconButton } from "@/components/ui/Button";
 import { Check } from "@/components/ui/Check";
 import { Menu, RightClick, type MenuEntry } from "@/components/ui/Menu";
-import { addDays, atTimeOf, dueLabel, fmt, hasTime, isOverdue, startOfDay } from "@/lib/dates";
+import { addDays, atTimeOf, dayKey, dueLabel, fmt, hasTime, isOverdue, startOfDay } from "@/lib/dates";
 import { focusColor, focusLabel } from "@/lib/focus";
 import { repeatLabel } from "@/lib/repeat";
 import { isPending } from "@/lib/taskCache";
 import type { Task } from "@/lib/types";
 import { taskActions, useTaskClasses } from "@/lib/useTasks";
 import { useUi } from "@/stores/ui";
-import { classEntries, focusEntries } from "./fields";
-import { Subtasks } from "./TaskDialog";
+import { classColor } from "@/lib/taskSetup";
+import { classEntries, columnEntries, columnOf, focusEntries, labelEntries, labelsOf, LabelTag } from "./fields";
+import { Subtasks } from "./Subtasks";
+import { Dot } from "./views";
 
 export function useTaskMenu(task: Task, addSubtask?: () => void): MenuEntry[] {
   const { update, remove } = taskActions;
-  const { classes } = useTaskClasses();
+  const setup = useTaskClasses();
   const set = useUi((s) => s.set);
   if (isPending(task)) return [];
-  const moveTo = (day: Date) =>
-    update(task.id, { dueAt: atTimeOf(day, task.dueAt ? new Date(task.dueAt) : null).toISOString() });
+  const moveTo = (day: Date) => update(task.id, { dueAt: atTimeOf(day, task.dueAt ? new Date(task.dueAt) : null).toISOString() });
   const today = startOfDay(new Date());
+  const inMyDay = task.myDay === dayKey(today);
+  const sections = setup.lists[task.group]?.sections ?? [];
   return [
     { label: "Edit…", icon: <Pencil />, onSelect: () => set({ taskDialog: { task } }) },
     {
@@ -31,17 +52,44 @@ export function useTaskMenu(task: Task, addSubtask?: () => void): MenuEntry[] {
       icon: <Star />,
       onSelect: () => update(task.id, { starred: !task.starred }),
     },
+    !task.parentTaskId && {
+      label: inMyDay ? "Take out of My Day" : "Add to My Day",
+      icon: <Sun />,
+      onSelect: () => update(task.id, { myDay: inMyDay ? null : dayKey(today) }),
+    },
     addSubtask && { label: "Add a subtask", icon: <ListPlus />, onSelect: addSubtask },
     "line",
-    { label: "Due today", icon: <Sun />, onSelect: () => moveTo(today) },
+    { label: "Due today", icon: <CalendarCheck2 />, onSelect: () => moveTo(today) },
     { label: "Due tomorrow", icon: <Sunrise />, onSelect: () => moveTo(addDays(today, 1)) },
-    !!task.dueAt && !task.repeatRule && { label: "No date", icon: <CalendarOff />, onSelect: () => update(task.id, { dueAt: null }) },
+    !!task.dueAt &&
+      !task.repeatRule && { label: "No date", icon: <CalendarOff />, onSelect: () => update(task.id, { dueAt: null }) },
     { label: "Focus", icon: <Target />, items: focusEntries(task.focus, (focus) => update(task.id, { focus })) },
     !task.parentTaskId && {
       label: "Class",
-      icon: <Tag />,
-      items: classEntries(classes, task.group, (group) => update(task.id, { group })),
+      icon: <FolderOpen />,
+      items: classEntries(setup, task.group, (group) => update(task.id, { group })),
     },
+    !task.parentTaskId &&
+      sections.length > 0 && {
+        label: "Section",
+        icon: <Rows3 />,
+        items: [...sections, { id: "", name: "No section" }].map((s) => ({
+          label: s.name,
+          checked: s.id === task.section,
+          onSelect: () => update(task.id, { section: s.id }),
+        })),
+      },
+    !task.parentTaskId && {
+      label: "Labels",
+      icon: <Tag />,
+      items: labelEntries(setup, task.labels, (labels) => update(task.id, { labels })),
+    },
+    !task.parentTaskId &&
+      !task.done && {
+        label: "Column",
+        icon: <Columns3 />,
+        items: columnEntries(setup, columnOf(task.status, setup).id, (status) => update(task.id, { status })),
+      },
     "line",
     { label: "Delete", icon: <Trash2 />, danger: true, onSelect: () => remove(task) },
   ];
@@ -83,23 +131,38 @@ export function TaskRow({ task, hide, compact, longPress }: TaskRowProps) {
   const menu = useTaskMenu(task, task.parentTaskId || compact ? undefined : () => setOpen("add"));
   const edit = () => !isPending(task) && set({ taskDialog: { task } });
   const showClass = !!task.group && hide !== "class";
+  const setup = useTaskClasses();
+  const isOpen = useUi((s) => !!s.taskDialog && "task" in s.taskDialog && s.taskDialog.task.id === task.id);
+  const inMyDay = task.myDay === dayKey(new Date());
   const label = focusLabel(task.focus);
 
   return (
     <div>
       <RightClick items={menu} longPress={longPress}>
         <div
-          className="group/task -mx-2.5 flex items-start gap-3.5 rounded-[12px] px-2.5 py-2.5 transition-colors hover:bg-well"
+          className={clsx(
+            "group/task -mx-2.5 flex items-start gap-3.5 rounded-[14px] px-2.5 py-2.5 transition-colors hover:bg-well has-[[data-task]:focus-visible]:bg-well",
+            isOpen && "bg-accent-soft hover:bg-accent-soft",
+          )}
           onKeyDown={(e) => {
-            if (e.key === "Delete" && e.target instanceof HTMLButtonElement) remove(task);
+            // The screens with tasks have keys of their own.
+            if (e.defaultPrevented || e.key !== "Delete" || !(e.target instanceof HTMLButtonElement)) return;
+            e.preventDefault();
+            remove(task);
           }}
         >
-          <Check className="mt-px" checked={task.done} color={focusColor(task.focus)} label={`Complete ${task.title}`} onChange={() => toggle(task)} />
-          <button type="button" onClick={edit} className="min-w-0 flex-1 rounded-sm text-left">
+          <Check
+            className="mt-px"
+            checked={task.done}
+            color={focusColor(task.focus)}
+            label={`Complete ${task.title}`}
+            onChange={() => toggle(task)}
+          />
+          <button type="button" data-task={task.id} onClick={edit} className="min-w-0 flex-1 rounded-sm text-left">
             <span
               className={clsx(
                 "block text-[0.9375rem] leading-snug text-pretty transition-colors",
-                task.done && "text-ink-3 line-through decoration-ink-3/50"
+                task.done && "text-ink-3 line-through decoration-ink-3/50",
               )}
             >
               {task.title}
@@ -115,7 +178,20 @@ export function TaskRow({ task, hide, compact, longPress }: TaskRowProps) {
                   {label}
                 </span>
               )}
-              {showClass && <span>{task.group}</span>}
+              {inMyDay && !compact && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Sun size={13} aria-hidden /> My Day
+                </span>
+              )}
+              {showClass && (
+                <span className="inline-flex items-center gap-1.5">
+                  <Dot color={classColor(setup, task.group)} />
+                  {task.group}
+                </span>
+              )}
+              {labelsOf(task.labels, setup).map((l) => (
+                <LabelTag key={l.id} label={l} />
+              ))}
             </span>
           </button>
           {!compact && subtasks.length > 0 && (
@@ -139,7 +215,7 @@ export function TaskRow({ task, hide, compact, longPress }: TaskRowProps) {
                 className={clsx(
                   task.starred
                     ? "text-accent-ink!"
-                    : "opacity-0 group-hover/task:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden"
+                    : "opacity-0 group-hover/task:opacity-100 focus-visible:opacity-100 pointer-coarse:hidden",
                 )}
               >
                 <Star fill={task.starred ? "currentColor" : "none"} />

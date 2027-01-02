@@ -10,7 +10,12 @@ import {
   type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
+import { useEffect } from "react";
 import { tick } from "@/lib/tick";
+
+/** While something is carried, other shortcuts leave the keys alone: see `isBusy`. */
+const pickUp = () => void (document.body.dataset.dragging = "1");
+const putDown = () => void delete document.body.dataset.dragging;
 
 /**
  * Mouse drags at once, touch after a short press so lists still scroll, and the
@@ -20,6 +25,7 @@ export function useDragSensors({
   keys = sortableKeyboardCoordinates,
   enterOpens = false,
 }: { keys?: KeyboardCoordinateGetter; enterOpens?: boolean } = {}) {
+  useEffect(() => putDown, []);
   return useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 220, tolerance: 8 } }),
@@ -56,10 +62,17 @@ export const spoken = (
   announcements: {
     onDragStart: ({ active }) => {
       tick();
+      pickUp();
       return `Picked up ${name(active.id)}.`;
     },
     onDragOver: ({ active, over }) => (over ? `${name(active.id)} is at ${place(over.id)}.` : undefined),
-    onDragEnd: ({ active, over }) => (over ? `${name(active.id)} was dropped at ${place(over.id)}.` : undefined),
-    onDragCancel: ({ active }) => `${name(active.id)} is back where it was.`,
+    onDragEnd: ({ active, over }) => {
+      putDown();
+      return over ? `${name(active.id)} was dropped at ${place(over.id)}.` : undefined;
+    },
+    onDragCancel: ({ active }) => {
+      putDown();
+      return `${name(active.id)} is back where it was.`;
+    },
   },
 });

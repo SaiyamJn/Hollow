@@ -27,6 +27,8 @@ function nextOccurrence(task: Task): Task | null {
     done: false,
     completedAt: null,
     spawnedTaskId: null,
+    status: "",
+    myDay: null,
     dueAt: next.toISOString(),
     repeatCount: left,
     subtasks: [],
@@ -42,6 +44,8 @@ function applyPatch(tasks: Task[], id: string, patch: TaskPatch): Task[] {
     );
   }
   const next: Task = { ...current, ...patch };
+  // A section belongs to its class.
+  if (patch.group !== undefined && patch.group !== current.group) next.section = patch.section ?? "";
   if (patch.done !== undefined) next.completedAt = patch.done ? new Date().toISOString() : null;
 
   let others = tasks;
@@ -76,6 +80,11 @@ const blank: Omit<Task, "id" | "createdAt"> = {
   repeatCount: null,
   spawnedTaskId: null,
   parentTaskId: null,
+  status: "",
+  section: "",
+  labels: [],
+  myDay: null,
+  order: 0,
   subtasks: [],
   deletedAt: null,
 };
@@ -91,7 +100,7 @@ export function applyChange(tasks: Task[], change: TaskChange): Task[] {
   switch (change.do) {
     case "create": {
       const given = Object.fromEntries(Object.entries(change.input).filter(([, value]) => value !== undefined));
-      return insert(tasks, { ...blank, ...given, id: change.id, createdAt: change.at });
+      return insert(tasks, { ...blank, order: Date.parse(change.at) / 1000, ...given, id: change.id, createdAt: change.at });
     }
     case "update":
       return applyPatch(tasks, change.id, change.patch);

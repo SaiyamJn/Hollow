@@ -106,7 +106,7 @@ export function Segmented<T extends string>({
   className?: string;
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className={clsx("inline-flex rounded-control bg-well p-0.5 ring-1 ring-line ring-inset", className)}>
+    <div role="radiogroup" aria-label={label} className={clsx("inline-flex rounded-full bg-well p-1 ring-1 ring-line ring-inset", className)}>
       {options.map((o) => (
         <button
           key={o.value}
@@ -117,8 +117,8 @@ export function Segmented<T extends string>({
           title={o.title}
           onClick={() => onChange(o.value)}
           className={clsx(
-            "inline-flex h-7.5 flex-1 items-center justify-center gap-1.5 rounded-[8px] px-3 text-[0.8125rem] font-medium whitespace-nowrap transition-colors pointer-coarse:h-9",
-            o.value === value ? "bg-raised text-ink shadow-lift" : "text-ink-2 hover:text-ink"
+            "inline-flex h-7.5 flex-1 items-center justify-center gap-1.5 rounded-full px-3.5 text-[0.8125rem] font-medium whitespace-nowrap transition-colors pointer-coarse:h-9",
+            o.value === value ? "bg-accent-soft text-accent-ink" : "text-ink-2 hover:text-ink"
           )}
         >
           {o.label}

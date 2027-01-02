@@ -3,9 +3,12 @@
 Notebooks, quick notes, tasks and a calendar in one quiet place, on a server you own.
 In the browser and as a phone app, always in step.
 
-- **Pages** with a block editor, drawings, files and links between each other, shown as a map
+- **Notebooks** of sections and pages, with a block editor, drawings, files and links between pages
+- **Quick notes** and checklists in colour, with labels and pins
 - **Locked sections**, encrypted with a password of their own
-- **Tasks** with subtasks, repeats and reminders, also in a calendar
+- **Tasks** in lists with sections, on a board with your own columns, or sorted by what matters, with labels, subtasks,
+  repeats and reminders, and in a calendar
+- **Keyboard first**: everything has a key, and `?` shows them all
 - **Live** on all your devices, and it keeps working while the connection is gone
 - **Yours**: everything can be exported, and everything can be erased
 

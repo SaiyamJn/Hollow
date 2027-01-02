@@ -6,19 +6,35 @@ import { ApiError, createTask, deleteTask, errorText, fetchTaskClasses, fetchTas
 import { keys, queryClient } from "./query";
 import { storedEntries } from "./stored";
 import { applyChange, applyResult, flatten, isPending, type TaskChange } from "./taskCache";
-import type { NewTask, Task, TaskClasses, TaskPatch, TaskResult } from "./types";
+import type { NewTask, Task, TaskClasses, TaskPatch, TaskResult, TaskSetup } from "./types";
 import { uuid } from "./uuid";
 
 export const useTasks = () => useQuery({ queryKey: keys.tasks, queryFn: loadTasks });
 
-/** Classes in the chosen order, then any that only exist on a task. */
+const NO_SETUP: TaskSetup = { columns: [{ id: "todo", name: "To do" }], labels: [], lists: {} };
+
+function joined(data: TaskClasses | undefined, tasks: Task[] | undefined) {
+  const used = flatten(tasks).map((t) => t.group.trim()).filter(Boolean);
+  return {
+    ...NO_SETUP,
+    ...data,
+    classes: [...new Set([...(data?.classes ?? []), ...used])],
+    defaultClass: data?.defaultClass ?? "",
+  };
+}
+
+/** Classes in the chosen order, then any that only exist on a task. Columns, labels and sections as they were set up. */
 export function useTaskClasses() {
   const { data: tasks } = useTasks();
   const { data } = useQuery({ queryKey: keys.classes, queryFn: fetchTaskClasses });
-  return useMemo(() => {
-    const used = flatten(tasks).map((t) => t.group.trim()).filter(Boolean);
-    return { classes: [...new Set([...(data?.classes ?? []), ...used])], defaultClass: data?.defaultClass ?? "" };
-  }, [data, tasks]);
+  return useMemo(() => joined(data, tasks), [data, tasks]);
+}
+
+/** The same outside a component, once it is there. Null when it can't be loaded soon. */
+export async function loadedTaskClasses() {
+  const loading = queryClient.ensureQueryData({ queryKey: keys.classes, queryFn: fetchTaskClasses }).catch(() => null);
+  const data = await Promise.race([loading, new Promise<null>((done) => setTimeout(() => done(null), 5000))]);
+  return data && joined(data, queryClient.getQueryData<Task[]>(keys.tasks));
 }
 
 // Every change to tasks is shown at once and sent in order. Without a connection
@@ -133,6 +149,13 @@ export function resumeTaskChanges() {
   void queryClient.resumePausedMutations();
 }
 
+const doneToast = (task: Task) =>
+  toast(task.repeatRule ? "Done. The next one is scheduled." : "Done.", {
+    id: `done-${task.id}`,
+    description: task.title,
+    action: { label: "Undo", onClick: () => taskActions.update(task.id, { done: false }) },
+  });
+
 export const taskActions = {
   /** Without a `group`, it goes to the default class. */
   add: (input: NewTask) => {
@@ -141,17 +164,17 @@ export const taskActions = {
     void change({ do: "create", id: uuid(), at: new Date().toISOString(), input: { ...input, group } });
   },
   update: (id: string, patch: TaskPatch) => void change({ do: "update", id, patch }),
+  /** Somewhere else on the board or in a list. That can finish it too. */
+  move: (task: Task, patch: TaskPatch) => {
+    if (isPending(task)) return;
+    taskActions.update(task.id, patch);
+    if (patch.done && !task.done) doneToast(task);
+  },
   /** Complete or reopen, with a way back. */
   toggle: (task: Task) => {
     if (isPending(task)) return;
     taskActions.update(task.id, { done: !task.done });
-    if (!task.done) {
-      toast(task.repeatRule ? "Done. The next one is scheduled." : "Done.", {
-        id: `done-${task.id}`,
-        description: task.title,
-        action: { label: "Undo", onClick: () => taskActions.update(task.id, { done: false }) },
-      });
-    }
+    if (!task.done) doneToast(task);
   },
   remove: (task: Task) => {
     if (isPending(task)) return;

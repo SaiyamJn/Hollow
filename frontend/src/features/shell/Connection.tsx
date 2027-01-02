@@ -16,7 +16,10 @@ export function Connection({ className }: { className?: string }) {
   const sending = useLasting(online && waiting > 0 && (stuck || paused > 0));
   if (online && !sending) return null;
   return (
-    <p role="status" className={clsx("mx-3 flex items-center gap-2.5 rounded-control bg-well px-3 py-2 text-[0.8125rem] text-ink-2", className)}>
+    <p
+      role="status"
+      className={clsx("mx-3 flex items-center gap-2.5 rounded-control bg-well px-3 py-2 text-[0.8125rem] text-ink-2", className)}
+    >
       <WifiOff size={14} className="shrink-0 text-ink-3" />
       {online
         ? `Sending ${waiting} ${waiting === 1 ? "change" : "changes"}…`

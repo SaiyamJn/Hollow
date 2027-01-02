@@ -53,12 +53,12 @@ export function Screen({
 
   return (
     <>
-      <div ref={scrollRef} className="relative h-full overflow-y-auto overscroll-contain scroll-pt-16">
+      <div ref={scrollRef} className="relative h-full overflow-y-auto overscroll-contain scroll-pt-16 scroll-pb-28">
         <header
           className={clsx(
             "sticky top-0 z-20 pt-[var(--inset-top)] transition-opacity duration-300 print:hidden",
-            // Solid behind what is in the bar, and only then a fade.
-            "bg-[linear-gradient(var(--opening)_calc(100%-0.75rem),transparent)]",
+            // What scrolls under it blurs away.
+            "before:absolute before:inset-x-0 before:top-0 before:-bottom-3 before:-z-10 before:mask-[linear-gradient(#000_60%,transparent)] before:backdrop-blur-lg",
             focusMode && "opacity-0 focus-within:opacity-100 hover:opacity-100",
           )}
         >
@@ -95,7 +95,11 @@ export function Screen({
             <div className="flex min-w-0 flex-1 justify-center">{middle}</div>
             <div className="flex shrink-0 items-center gap-0.5">
               {actions}
-              <IconButton label="Search" onClick={() => set({ searchOpen: true })} className="lg:hidden">
+              <IconButton
+                label="Search"
+                onClick={() => set({ searchOpen: true })}
+                className={clsx(sidebarOpen && !focusMode && "lg:hidden")}
+              >
                 <Search />
               </IconButton>
               {!parent && <AccountMenu small />}
@@ -104,7 +108,7 @@ export function Screen({
         </header>
         <div
           className={clsx(
-            "mx-auto px-5 pt-2 pb-16 sm:px-8 max-lg:pb-28",
+            "mx-auto px-5 pt-2 pb-32 sm:px-8",
             width === "narrow" && "max-w-[47rem]",
             // Leaves room beside the text for the handles that move blocks.
             width === "page" && "max-w-[51rem] lg:px-14",
@@ -116,7 +120,7 @@ export function Screen({
         </div>
       </div>
       {floating && (
-        <div className="pointer-events-none absolute inset-x-3 bottom-[calc(var(--tabbar)+12px)] z-30 flex justify-center lg:bottom-5 [&>*]:pointer-events-auto">
+        <div className="pointer-events-none absolute inset-x-3 bottom-[calc(var(--tabbar)+12px)] z-30 flex justify-center [&>*]:pointer-events-auto">
           {floating}
         </div>
       )}

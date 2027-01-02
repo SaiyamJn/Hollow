@@ -22,7 +22,6 @@ export const keys = {
   page: (id: string, password?: string) => ["page", id, password ?? null] as const,
   backlinks: (id: string) => ["backlinks", id] as const,
   outlinks: (id: string) => ["outlinks", id] as const,
-  graph: (notebookId: string) => ["graph", notebookId] as const,
   notes: ["quicknotes", "library"] as const,
   tasks: ["tasks"] as const,
   classes: ["task-classes"] as const,

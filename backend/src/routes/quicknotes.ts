@@ -14,7 +14,10 @@ type ChecklistItem = z.infer<typeof checklistItem>;
 // Older clients send null for blank fields.
 const text = z.string().nullish().transform((v) => v ?? "");
 
+const labels = z.array(z.string().trim().min(1).max(40)).max(20).optional();
+
 const createSchema = z.object({
+  labels,
   /** Chosen by clients that write offline. Sending the same note twice then can't create two. */
   id: z.string().uuid().optional(),
   title: text,
@@ -27,6 +30,7 @@ const createSchema = z.object({
 });
 
 const patchSchema = z.object({
+  labels,
   title: z.string().optional(),
   content: z.string().optional(),
   color: z.string().max(40).optional(),
@@ -119,6 +123,7 @@ router.post("/", async (req, res) => {
     items: isList ? sealItems(input.items ?? []) : null,
     archived: input.archived,
     pinned: input.pinned,
+    labels: input.labels,
   };
   const existing = input.id ? await prisma.quickNote.findUnique({ where: { id: input.id } }) : null;
   if (existing) {

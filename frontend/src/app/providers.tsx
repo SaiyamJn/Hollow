@@ -15,7 +15,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       <Toaster
         theme={mode}
         position="bottom-center"
-        offset={{ bottom: 24 }}
+        offset={{ bottom: "calc(var(--tabbar) + 16px)" }}
         mobileOffset={{ bottom: "calc(var(--tabbar) + 12px)" }}
         gap={8}
         toastOptions={{

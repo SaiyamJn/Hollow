@@ -7,7 +7,6 @@ import type {
   AdminStats,
   AuthSession,
   ChecklistItem,
-  GraphData,
   Health,
   LibraryTrash,
   LinkedPage,
@@ -24,6 +23,7 @@ import type {
   TaskClasses,
   TaskPatch,
   TaskResult,
+  TaskSetup,
   TrashedPage,
   User,
 } from "./types";
@@ -153,7 +153,6 @@ export const fetchLibraryTrash = () => get<LibraryTrash>("/notebooks/trash");
 export const reorderSections = (notebookId: string, ids: string[]) =>
   post(`/notebooks/${notebookId}/sections/reorder`, { ids });
 export const reorderPages = (sectionId: string, ids: string[]) => post(`/sections/${sectionId}/pages/reorder`, { ids });
-export const fetchGraph = (notebookId: string) => get<GraphData>(`/notebooks/${notebookId}/graph`);
 
 export type Lockable = "notebooks" | "sections";
 export const lock = (kind: Lockable, id: string, password: string) => post(`/${kind}/${id}/lock`, { password });
@@ -212,7 +211,7 @@ export async function uploadFile(pageId: string, file: File, password?: string) 
 }
 
 // ── Quick notes ──
-export type NoteInput = Partial<Pick<QuickNote, "title" | "content" | "color" | "pinned" | "archived">> & {
+export type NoteInput = Partial<Pick<QuickNote, "title" | "content" | "color" | "pinned" | "archived" | "labels">> & {
   items?: ChecklistItem[] | null;
 };
 export const fetchNotes = () => get<QuickNote[]>("/quick-notes?archived=true");
@@ -237,7 +236,8 @@ export const deleteTask = (id: string, permanent = false) => del(`/tasks/${id}`,
 export const restoreTask = (id: string) => post<Task>(`/tasks/${id}/restore`);
 export const fetchTaskClasses = () => get<TaskClasses>("/tasks/classes");
 export const saveTaskClasses = (classes: string[], defaultClass?: string) =>
-  put<TaskClasses>("/tasks/classes/order", { classes, defaultClass });
+  put<Pick<TaskClasses, "classes" | "defaultClass">>("/tasks/classes/order", { classes, defaultClass });
+export const saveTaskSetup = (setup: Partial<TaskSetup>) => put<TaskSetup>("/tasks/setup", setup);
 export const renameTaskClass = (oldName: string, newName: string) => post("/tasks/classes/rename", { oldName, newName });
 export const deleteTaskClass = (name: string) => post("/tasks/classes/delete", { name });
 

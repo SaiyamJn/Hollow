@@ -32,7 +32,22 @@ const repeatDaysSchema = z
 const repeatEndSchema = z.enum(["never", "on", "after"]).nullable().optional();
 const focusSchema = z.enum(["none", "critical", "steady", "swift", "quiet"]);
 
+const optionId = z.string().max(40);
+/** Where a task stands on the board and in its class. */
+const placeSchema = {
+  status: optionId.optional(),
+  section: optionId.optional(),
+  labels: z.array(optionId).max(20).optional(),
+  myDay: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .optional(),
+  order: z.number().finite().optional(),
+};
+
 const createSchema = z.object({
+  ...placeSchema,
   /** Chosen by the client, so a task added offline can be sent twice without appearing twice. */
   id: z.string().uuid().optional(),
   title: titleSchema,
@@ -51,6 +66,7 @@ const createSchema = z.object({
 });
 
 const patchSchema = z.object({
+  ...placeSchema,
   title: titleSchema.optional(),
   description: z.string().optional(),
   group: z.string().max(50).nullable().optional(),
@@ -194,7 +210,7 @@ router.get("/", async (req, res) => {
   res.json(publicList);
 });
 
-async function getUserPreferences(userId: string): Promise<Record<string, any>> {
+export async function getUserPreferences(userId: string): Promise<Record<string, any>> {
   const user = await prisma.user.findUnique({
     where: { id: userId },
     select: { preferences: true },
@@ -235,7 +251,43 @@ router.get("/classes", async (req, res) => {
     }
   }
 
-  res.json({ classes: taskGroups, defaultClass });
+  res.json({ classes: taskGroups, defaultClass, ...readSetup(prefs) });
+});
+
+const named = z.object({ id: optionId.min(1), name: z.string().trim().min(1).max(50) });
+const color = z.string().max(20);
+const setupSchema = z.object({
+  /** Columns of the board. What is finished has its own, after these. */
+  columns: z
+    .array(named.extend({ limit: z.number().int().min(1).max(999).optional() }))
+    .min(1)
+    .max(12),
+  labels: z.array(named.extend({ color })).max(100),
+  /** Colour and sections of each class, by its name. The ones without a class are under "". */
+  lists: z.record(z.string().max(50), z.object({ color: color.optional(), sections: z.array(named).max(50).optional() })),
+});
+
+const FIRST_COLUMNS = [
+  { id: "todo", name: "To do" },
+  { id: "doing", name: "In progress" },
+  { id: "review", name: "Review" },
+];
+
+export const readSetup = (prefs: Record<string, any>): z.infer<typeof setupSchema> => ({
+  columns: FIRST_COLUMNS,
+  labels: [],
+  lists: {},
+  ...setupSchema.partial().safeParse(prefs.taskSetup ?? {}).data,
+});
+
+/** Replaces the parts that are sent. */
+router.put("/setup", async (req, res) => {
+  const input = setupSchema.partial().parse(req.body);
+  const prefs = await getUserPreferences(req.userId);
+  prefs.taskSetup = { ...readSetup(prefs), ...input };
+  await saveUserPreferences(req.userId, prefs);
+  emitToUser(req.userId, "tasks:changed", { action: "setup" });
+  res.json(prefs.taskSetup);
 });
 
 const className = z.string().trim().min(1, "Give the class a name").max(50, "That name is too long");
@@ -262,6 +314,11 @@ router.post("/classes/rename", async (req, res) => {
       prefs.taskGroups = [...new Set(prefs.taskGroups.map((g: string) => (g === oldName ? newName : g)))];
     }
     if (prefs.defaultTaskGroup === oldName) prefs.defaultTaskGroup = newName;
+    const setup = readSetup(prefs);
+    if (setup.lists[oldName]) {
+      const { [oldName]: list, ...lists } = setup.lists;
+      prefs.taskSetup = { ...setup, lists: { ...lists, [newName]: lists[newName] ?? list } };
+    }
     await saveUserPreferences(req.userId, prefs);
     emitToUser(req.userId, "tasks:changed", { action: "class_renamed", oldName, newName });
   }
@@ -275,6 +332,11 @@ router.post("/classes/delete", async (req, res) => {
   const prefs = await getUserPreferences(req.userId);
   if (Array.isArray(prefs.taskGroups)) prefs.taskGroups = prefs.taskGroups.filter((g: string) => g !== name);
   if (prefs.defaultTaskGroup === name) prefs.defaultTaskGroup = "";
+  const setup = readSetup(prefs);
+  if (setup.lists[name]) {
+    const { [name]: _gone, ...lists } = setup.lists;
+    prefs.taskSetup = { ...setup, lists };
+  }
   await saveUserPreferences(req.userId, prefs);
   emitToUser(req.userId, "tasks:changed", { action: "class_deleted", name });
   res.json({ ok: true, name });
@@ -305,6 +367,11 @@ router.post("/", async (req, res) => {
     repeatEnd,
     repeatUntil,
     repeatCount,
+    status,
+    section,
+    labels,
+    myDay,
+    order,
   } = createSchema.parse(req.body);
 
   const sentBefore =
@@ -355,6 +422,11 @@ router.post("/", async (req, res) => {
       parentTaskId: parentTaskId ?? null,
       starred: starred ?? false,
       focus: normalizeFocus(focus),
+      status,
+      section,
+      labels,
+      myDay,
+      order: order ?? Date.now() / 1000,
       completedAt: null,
     },
     include: { subtasks: true },
@@ -390,6 +462,11 @@ router.patch("/:id", async (req, res) => {
     repeatEnd,
     repeatUntil,
     repeatCount,
+    status,
+    section,
+    labels,
+    myDay,
+    order,
   } = patch;
 
   const result = await prisma.$transaction(async (tx) => {
@@ -481,6 +558,13 @@ router.patch("/:id", async (req, res) => {
         ...(group !== undefined ? { group: (group ?? "").trim() } : {}),
         ...(starred !== undefined ? { starred } : {}),
         ...(focus !== undefined ? { focus: normalizeFocus(focus) } : {}),
+        // Undefined leaves a field as it is.
+        status,
+        // A section belongs to its class.
+        section: section ?? (group !== undefined && (group ?? "").trim() !== task.group ? "" : undefined),
+        labels,
+        myDay,
+        order,
         ...(nextDue !== undefined ? { dueAt: nextDue } : {}),
         ...(nextRule !== undefined ? { repeatRule: nextRule } : {}),
         ...(nextDays !== undefined ? { repeatDays: nextDays } : {}),
@@ -563,6 +647,9 @@ router.patch("/:id", async (req, res) => {
                 group: row.group,
                 starred: row.starred,
                 focus: normalizeFocus(row.focus),
+                section: row.section,
+                labels: row.labels,
+                order: row.order,
                 dueAt: next,
                 repeatRule: ruleForSpawn,
                 repeatDays: ruleForSpawn === "weekly" ? serializeRepeatDays(daysForSpawn) : null,

@@ -19,6 +19,8 @@ export type MenuEntry =
       disabled?: boolean;
       checked?: boolean;
       hint?: string;
+      /** Choosing it leaves the menu open, for picking several. */
+      stay?: boolean;
       items?: MenuEntry[];
     };
 
@@ -66,7 +68,10 @@ function Entries({ items, kind: M }: { items: MenuEntry[]; kind: typeof Dropdown
       <M.Item
         key={i}
         disabled={entry.disabled}
-        onSelect={entry.onSelect}
+        onSelect={(e) => {
+          if (entry.stay) e.preventDefault();
+          entry.onSelect?.();
+        }}
         className={clsx(item, entry.danger && "text-danger [&>svg]:text-danger!")}
       >
         {body}
@@ -82,15 +87,19 @@ export function Menu({
   align = "end",
   side,
   label,
+  open,
+  onOpenChange,
 }: {
   trigger: ReactNode;
   items: MenuEntry[];
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   align?: "start" | "center" | "end";
   side?: "top" | "bottom" | "left" | "right";
   label?: string;
 }) {
   return (
-    <DropdownMenu.Root modal={false}>
+    <DropdownMenu.Root modal={false} open={open} onOpenChange={onOpenChange}>
       <DropdownMenu.Trigger asChild>{trigger}</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content

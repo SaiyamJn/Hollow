@@ -7,17 +7,23 @@ import { Menu, RightClick } from "@/components/ui/Menu";
 import { Empty, Failed } from "@/components/ui/States";
 import { Heading, Screen } from "@/features/shell/Screen";
 import { pageTitle } from "@/lib/dates";
+import { useItemKeys } from "@/lib/itemKeys";
 import { notebookPath, pagePath } from "@/lib/routes";
 import type { Notebook } from "@/lib/types";
 import { useUnlock } from "@/stores/unlock";
-import { newNotebook, notebookMenu, notebookSealed, pageCount, plural, sectionSealed, useNotebooks } from "./actions";
-import { NotesSwitch } from "./NotesSwitch";
+import { newNotebook, notebookMenu, notebookSealed, pageCount, plural, sectionSealed, trashNotebook, useNotebooks } from "./actions";
 
 export default function Notebooks() {
   const { data: notebooks, error, refetch } = useNotebooks();
+  useItemKeys({
+    delete: (id) => {
+      const notebook = notebooks?.find((n) => n.id === id);
+      if (notebook) void trashNotebook(notebook);
+    },
+  });
   const pages = notebooks?.reduce((n, nb) => n + pageCount(nb), 0) ?? 0;
   return (
-    <Screen title="Notebooks" quiet middle={<NotesSwitch value="notebooks" />}>
+    <Screen title="Notebooks" quiet>
       <Heading
         sub={notebooks && notebooks.length > 0 && `${plural(notebooks.length, "notebook")}, ${plural(pages, "page")}`}
         aside={
@@ -80,6 +86,7 @@ function Tile({ notebook }: { notebook: Notebook }) {
         <Link
           href={notebookPath(notebook.id)}
           aria-label={notebook.title}
+          data-item={notebook.id}
           className="absolute inset-0 rounded-[20px] focus-visible:outline-offset-2"
         />
         <div className="h-36 overflow-hidden rounded-[13px] bg-opening p-2 shadow-carve">
